@@ -352,3 +352,169 @@ it('stops signed-in work even if removing the encrypted credential fails', async
   expect(f.auth.identity).toBeUndefined()
   expect(f.auth.state).toBe('failed')
 })
+
+
+describe('owned native model transport', () => {
+  const workspaceId = '33333333-3333-4333-8333-333333333333'
+  async function signedIn() {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(token))
+      .mockResolvedValueOnce(Response.json({ sub: userId, email: 'member@example.test', email_verified: true }))
+    const f = fixture(fetcher)
+    f.store.read.mockResolvedValue('old-refresh')
+    await f.auth.restore()
+    fetcher.mockClear()
+    return f
+  }
+  const response = (workspace = workspaceId, user = userId) => Response.json({ object: 'list', data: [] }, {
+    headers: { 'x-io-harness-user': user, 'x-io-harness-workspace': workspace },
+  })
+
+  it('cannot replace a live account by restoring storage while a pinned response is pending', async () => {
+    const f = await signedIn()
+    const release = Promise.withResolvers<Response>()
+    f.fetcher.mockReturnValueOnce(release.promise)
+    const transport = f.auth.createPinnedModelTransport({ userId, workspaceId }, new AbortController().signal)
+    const pending = transport.forward('/v1/models', undefined, new AbortController().signal)
+    // A different account in storage must not be read into this signed-in owner.
+    f.store.read.mockClear()
+    f.store.read.mockResolvedValue('foreign-refresh')
+    f.fetcher.mockResolvedValueOnce(Response.json(token))
+      .mockResolvedValueOnce(Response.json({ sub: workspaceId, email: 'other@example.invalid', email_verified: true }))
+    await f.auth.restore()
+    expect(f.store.read).not.toHaveBeenCalled()
+    expect(f.auth.identity?.id).toBe(userId)
+    expect(f.fetcher).toHaveBeenCalledTimes(1)
+    release.resolve(response())
+    const result = await pending
+    await result.body?.cancel()
+    expect(transport.signal.aborted).toBe(false)
+  })
+
+  it('serializes concurrent stored restorations before publishing an identity', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(token))
+      .mockResolvedValueOnce(Response.json({ sub: userId, email: 'member@example.invalid', email_verified: true }))
+    const f = fixture(fetcher)
+    const stored = Promise.withResolvers<string | undefined>()
+    f.store.read.mockReturnValue(stored.promise)
+    const first = f.auth.restore(), second = f.auth.restore()
+    expect(first).toBe(second)
+    expect(f.store.read).toHaveBeenCalledOnce()
+    stored.resolve('stored-refresh')
+    await Promise.all([first, second])
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(f.auth.identity?.id).toBe(userId)
+  })
+
+  it('pins the approved native account and workspace using a distinct versioned service', async () => {
+    const f = await signedIn()
+    const owner = { userId, workspaceId }
+    const transport = f.auth.createPinnedModelTransport(owner, new AbortController().signal)
+    owner.workspaceId = '44444444-4444-4444-8444-444444444444'
+    f.fetcher.mockResolvedValueOnce(response())
+    const catalog = await transport.forward('/v1/models', undefined, new AbortController().signal)
+    await catalog.body?.cancel()
+    expect(f.fetcher.mock.calls[0]?.[0]).toBe('https://jpwvgpnbkrktipwhvqss.supabase.co/functions/v1/io-harness/v2/models')
+    expect(f.fetcher.mock.calls[0]?.[1]?.headers).toMatchObject({
+      'x-io-harness-user': userId, 'x-io-harness-workspace': workspaceId, authorization: 'Bearer private-access',
+    })
+    expect(JSON.stringify(transport)).not.toContain('private-access')
+    f.fetcher.mockResolvedValueOnce(response())
+    const result = await transport.forward('/v1/chat/completions', '{}', new AbortController().signal, 'unique_attempt_00002')
+    await result.body?.cancel()
+    expect(f.fetcher.mock.calls[1]?.[0]).toContain('/v2/chat/completions')
+    expect(f.fetcher.mock.calls[1]?.[1]?.headers).toMatchObject({ 'Idempotency-Key': 'unique_attempt_00002' })
+  })
+
+  it('keeps the owned transport usable after cancelling one request', async () => {
+    const f = await signedIn()
+    const transport = f.auth.createPinnedModelTransport({ userId, workspaceId }, new AbortController().signal)
+    const caller = new AbortController()
+    f.fetcher.mockImplementationOnce((_url, init) => new Promise((_resolve, reject) => {
+      init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason), { once: true })
+    }))
+    const pending = transport.forward('/v1/models', undefined, caller.signal)
+    caller.abort()
+    await expect(pending).rejects.toBe(caller.signal.reason)
+    expect(transport.signal.aborted).toBe(false)
+    f.fetcher.mockResolvedValueOnce(response())
+    const next = await transport.forward('/v1/models', undefined, new AbortController().signal)
+    expect(next.ok).toBe(true)
+    await next.body?.cancel()
+    expect(f.fetcher).toHaveBeenCalledTimes(2)
+  })
+
+  it('revokes on an unrelated failure racing caller cancellation', async () => {
+    const f = await signedIn()
+    const transport = f.auth.createPinnedModelTransport({ userId, workspaceId }, new AbortController().signal)
+    const caller = new AbortController()
+    const failure = new Error('network failure')
+    f.fetcher.mockImplementationOnce(async () => { caller.abort(); throw failure })
+    await expect(transport.forward('/v1/models', undefined, caller.signal)).rejects.toBe(failure)
+    expect(transport.signal.aborted).toBe(true)
+  })
+
+  it('does not fall back to unpinned v1 when an older backend returns404', async () => {
+    const f = await signedIn()
+    f.fetcher.mockResolvedValueOnce(Response.json({ error: 'unsupported endpoint' }, { status: 404 }))
+    const transport = f.auth.createPinnedModelTransport({ userId, workspaceId }, new AbortController().signal)
+    const result = await transport.forward('/v1/chat/completions', '{}', new AbortController().signal, 'unique_attempt_00003')
+    expect(result.status).toBe(404)
+    await result.body?.cancel()
+    expect(f.fetcher).toHaveBeenCalledTimes(1)
+    expect(f.fetcher.mock.calls[0]?.[0]).toContain('/v2/chat/completions')
+  })
+
+  it.each(['missing', 'foreign-workspace', 'foreign-user'] as const)('revokes and cancels a successful response with %s binding', async (kind) => {
+    const f = await signedIn()
+    const transport = f.auth.createPinnedModelTransport({ userId, workspaceId }, new AbortController().signal)
+    f.fetcher.mockResolvedValueOnce(kind === 'missing' ? Response.json({})
+      : kind === 'foreign-user' ? response(workspaceId, workspaceId) : response(userId))
+    await expect(transport.forward('/v1/models', undefined, new AbortController().signal)).rejects.toThrow('did not confirm')
+    expect(transport.signal.aborted).toBe(true)
+    await expect(transport.forward('/v1/models', undefined, new AbortController().signal)).rejects.toThrow()
+    expect(f.fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a denied transport revoked after funding is later restored', async () => {
+    const f = await signedIn()
+    f.fetcher.mockResolvedValueOnce(Response.json({ error: 'workspace changed' }, { status: 403 }))
+    const transport = f.auth.createPinnedModelTransport({ userId, workspaceId }, new AbortController().signal)
+    const denied = await transport.forward('/v1/models', undefined, new AbortController().signal)
+    await denied.body?.cancel()
+    expect(transport.signal.aborted).toBe(true)
+    f.fetcher.mockResolvedValue(response())
+    await expect(transport.forward('/v1/models', undefined, new AbortController().signal)).rejects.toThrow()
+    expect(f.fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('cannot restore a prior transport after sign-out/sign-in of the same account', async () => {
+    const f = await signedIn()
+    const transport = f.auth.createPinnedModelTransport({ userId, workspaceId }, new AbortController().signal)
+    await f.auth.signOut()
+    expect(transport.signal.aborted).toBe(true)
+    f.fetcher.mockResolvedValueOnce(Response.json(token))
+      .mockResolvedValueOnce(Response.json({ sub: userId, email: 'member@example.test', email_verified: true }))
+    f.store.read.mockResolvedValue('new-refresh')
+    await f.auth.restore()
+    f.fetcher.mockClear()
+    await expect(transport.forward('/v1/models', undefined, new AbortController().signal)).rejects.toThrow()
+    expect(f.fetcher).not.toHaveBeenCalled()
+  })
+
+  it('refuses unapproved identities and bounds one session revocation independently of ordinary desktop access', async () => {
+    const f = await signedIn()
+    expect(() => f.auth.createPinnedModelTransport({ userId: workspaceId, workspaceId }, new AbortController().signal)).toThrow()
+    expect(() => f.auth.createPinnedModelTransport({ userId, workspaceId: '*' }, new AbortController().signal)).toThrow()
+    const owner = new AbortController()
+    const transport = f.auth.createPinnedModelTransport({ userId, workspaceId }, owner.signal)
+    owner.abort()
+    await expect(transport.forward('/v1/models', undefined, new AbortController().signal)).rejects.toThrow()
+    expect(f.fetcher).not.toHaveBeenCalled()
+    f.fetcher.mockResolvedValueOnce(Response.json({}))
+    const legacy = await f.auth.fetchModel('/v1/models', undefined, new AbortController().signal)
+    await legacy.body?.cancel()
+    expect(f.fetcher.mock.calls[0]?.[0]).toContain('/v1/models')
+  })
+})

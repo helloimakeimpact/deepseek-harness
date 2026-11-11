@@ -78,6 +78,19 @@ export function indusAuthorizationCode(input: string, state: string): string | u
   return result !== undefined && 'code' in result ? result.code : undefined
 }
 
+/** Account/workspace pins approved for one owned model lifetime. */
+export interface IndusModelOwner {
+  readonly userId: string
+  readonly workspaceId: string
+}
+
+/** Main-process-only transport; no OAuth credential is returned. */
+export interface IndusPinnedModelTransport extends IndusModelOwner {
+  readonly signal: AbortSignal
+  readonly forward: (path: '/v1/models' | '/v1/chat/completions', body: string | undefined,
+    signal: AbortSignal, requestId?: string) => Promise<Response>
+}
+
 /** Owns one cancellable sign-in, refresh lease and encrypted native refresh credential. */
 export class IndusAuth {
   #state: IndusAuthState
@@ -94,6 +107,7 @@ export class IndusAuth {
   #storageQueue: Promise<void> = Promise.resolve()
   #signingOut: Promise<void> | undefined
   #exchange: Promise<void> = Promise.resolve()
+  #restoring: Promise<void> | undefined
   readonly #config: IndusAuthConfig | undefined
   readonly #store: IndusTokenStore
   readonly #open: (url: string) => Promise<unknown>
@@ -244,9 +258,26 @@ export class IndusAuth {
       if (this.#isCurrent(generation)) await this.signOut()
     }
   }
-  /** Restores only this configured client's encrypted identity; failure remains signed out. */
-  async restore(): Promise<void> {
-    if (this.#config === undefined || this.#disposed || this.#signingOut !== undefined) return
+  /** Restore encrypted startup identity once; a live sign-in can never be replaced here.
+   * @returns the shared restoration, or no operation outside the signed-out startup state.
+   */
+  restore(): Promise<void> {
+    if (this.#restoring !== undefined) return this.#restoring
+    if (this.#config === undefined || this.#disposed || this.#signingOut !== undefined || this.#state !== 'signed-out')
+      return Promise.resolve()
+    const completion = Promise.withResolvers<void>()
+    this.#restoring = completion.promise
+    void this.#restoreStored(this.#config).then(() => {
+      this.#restoring = undefined
+      completion.resolve()
+    }, (error: unknown) => {
+      this.#restoring = undefined
+      completion.reject(error)
+    })
+    return completion.promise
+  }
+
+  async #restoreStored(config: IndusAuthConfig): Promise<void> {
     const generation = this.#generation
     try {
       const refresh = await this.#store.read()
@@ -254,7 +285,7 @@ export class IndusAuth {
         await this.#tokens(
           new URLSearchParams({
             grant_type: 'refresh_token',
-            client_id: this.#config.clientId,
+            client_id: config.clientId,
             refresh_token: refresh,
           }),
           generation,
@@ -382,24 +413,77 @@ export class IndusAuth {
    * @returns The gateway response without exposing a bearer credential to its caller.
    */
   async fetchModel(path: '/v1/models' | '/v1/chat/completions', body: string | undefined, signal: AbortSignal, requestId?: string): Promise<Response> {
+    return this.#modelRequest(path, body, signal, requestId)
+  }
+
+  /** Pin this native identity and credit workspace for one owned session.
+   * @param owner - locally approved, canonical account/workspace IDs.
+   * @param signal - session revocation; logout or account replacement also ends it.
+   * @returns main-only transport; resuming a replaced identity needs a new transport.
+   */
+  createPinnedModelTransport(owner: IndusModelOwner, signal: AbortSignal): IndusPinnedModelTransport {
+    const ids = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
+    if (!ids.test(owner.userId) || !ids.test(owner.workspaceId) || this.#identity?.id !== owner.userId
+      || this.#disposed || this.#state !== 'signed-in') throw new Error('The owned I/O account is unavailable')
+    const pins = Object.freeze({ userId: owner.userId, workspaceId: owner.workspaceId })
+    const revoked = new AbortController()
+    const lifetime = AbortSignal.any([signal, this.#request.signal, revoked.signal])
+    lifetime.throwIfAborted()
+    const transport: IndusPinnedModelTransport = { ...pins, signal: lifetime,
+      forward: async (path, body, requestSignal, requestId) => {
+        try {
+          const response = await this.#modelRequest(path, body, AbortSignal.any([lifetime, requestSignal]), requestId, pins)
+          if (response.status === 401 || response.status === 403) revoked.abort()
+          return response
+        } catch (error) {
+          // Only an actual caller cancellation can leave this lease usable.
+          // An unrelated failure racing cancellation remains fail-closed.
+          if (!(requestSignal.aborted && error === requestSignal.reason && !lifetime.aborted
+            && !this.#disposed && this.#state === 'signed-in' && this.#identity?.id === pins.userId
+            && this.#accessToken !== undefined && Date.now() < this.#accessExpiresAt)) revoked.abort()
+          throw error
+        }
+      },
+    }
+    return Object.freeze(transport)
+  }
+
+  async #modelRequest(path: '/v1/models' | '/v1/chat/completions', body: string | undefined,
+    signal: AbortSignal, requestId?: string, owner?: IndusModelOwner): Promise<Response> {
+    signal.throwIfAborted()
     const token = this.#accessToken
     if (this.#disposed || this.#state !== 'signed-in' || token === undefined || Date.now() >= this.#accessExpiresAt)
       throw new Error('Indus Orbit sign-in is required')
+    if (owner !== undefined && this.#identity?.id !== owner.userId) throw new Error('The owned I/O account changed')
     if ((path === '/v1/models') !== (body === undefined)) throw new Error('Invalid I/O model operation')
     const headers: Record<string, string> = { authorization: `Bearer ${token}` }
+    if (owner !== undefined) {
+      headers['x-io-harness-user'] = owner.userId
+      headers['x-io-harness-workspace'] = owner.workspaceId
+    }
     if (body !== undefined) {
       if (requestId === undefined || !/^[A-Za-z0-9_-]{16,80}$/u.test(requestId))
         throw new Error('I/O model request requires a unique attempt id')
       headers['content-type'] = 'application/json'
       headers['Idempotency-Key'] = requestId
     }
-    return this.#fetch(`${MODEL_ENDPOINT}${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers,
-      ...body === undefined ? {} : { body },
-      redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
-      signal: AbortSignal.any([signal, this.#request.signal]),
+    const combined = AbortSignal.any([signal, this.#request.signal])
+    const response = await this.#fetch(`${MODEL_ENDPOINT}${owner === undefined ? path : path.replace('/v1/', '/v2/')}`, {
+      method: body === undefined ? 'GET' : 'POST', headers, ...body === undefined ? {} : { body },
+      redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal: combined,
     })
+    try {
+      combined.throwIfAborted()
+      if (owner !== undefined && response.ok
+        && (response.headers.get('x-io-harness-user') !== owner.userId
+          || response.headers.get('x-io-harness-workspace') !== owner.workspaceId)) {
+        throw new Error('The owned I/O service did not confirm the approved account and workspace')
+      }
+      return response
+    } catch (error) {
+      await response.body?.cancel().catch((_closedResponse: unknown) => undefined)
+      throw error
+    }
   }
   /** Invalidates this device immediately; exit waits for Host shutdown and credential removal. */
   signOut(): Promise<void> {

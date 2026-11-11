@@ -181,7 +181,7 @@ describe('owned browser policy rejection and timer boundaries', () => {
   it('denies foreign/aborted calls, malformed IDs and approval of nonsensitive tools', () => {
     const policy = authority('run'), root = {}, child = {}
     policy.bindRoot(root)
-    expect(policy.guard({ ...invocation(root, 'read_file'), agent: undefined })).toBeDefined()
+    expect(policy.guard({ callId: 'call-1', name: 'read_file', arguments: {}, signal: new AbortController().signal })).toBeDefined()
     expect(policy.guard({ ...invocation(root, 'read_file'), signal: AbortSignal.abort() })).toBeDefined()
     expect(policy.guard({ ...invocation(root, 'read_file'), callId: '' })).toBeDefined()
     expect(policy.guard({ ...invocation(root, 'read_file'), callId: 'x'.repeat(161) })).toBeDefined()
@@ -235,7 +235,7 @@ describe('owned browser policy rejection and timer boundaries', () => {
       expect(() =>{  policy.bindRoot({}) }).toThrow()
     }
     vi.useFakeTimers()
-    onTestFinished(() => vi.useRealTimers())
+    onTestFinished(() => { vi.useRealTimers() })
     let mono = 0, wall = 1000
     const policy = authority('run', { monotonicNow: () => mono, wallNow: () => wall })
     mono = 5000; wall = 6000

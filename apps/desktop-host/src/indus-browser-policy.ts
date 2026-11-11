@@ -193,6 +193,27 @@ export class OwnedBrowserPolicy {
     this.#agents.set(agent, { id: randomUUID(), mode })
   }
 
+  /** Revalidate one exact native Agent before model work or publication.
+   * @param agent - actual native Agent, never an ID supplied by a browser.
+   * @returns The validated Agent.
+   */
+  requireAgent<T extends object>(agent: T | undefined): T {
+    this.#requireLive()
+    if (agent === undefined || !this.#agents.has(agent)) throw new BrowserPolicyFailure('invalid_agent', 'No owned Agent authorizes this operation')
+    return agent
+  }
+
+  /** Inspect an actual pending call without consuming its final dispatch approval.
+   * @param input - native pending invocation.
+   * @returns the exact action digest, or undefined for read and planning tools.
+   */
+  approvalDigest(input: BrowserToolInvocation): string | undefined {
+    this.#requireLive()
+    if (this.#basicDenial(input) !== undefined) throw new BrowserPolicyFailure('approval_denied', 'Tool cannot be approved')
+    const effect = this.#rules.get(input.name)
+    return effect === 'read' || effect === 'plan' ? undefined : this.#fingerprint(input)
+  }
+
   /** Called only after authenticated heartbeat receipt; never renews the lease. */
   heartbeat(): void {
     this.#requireLive()

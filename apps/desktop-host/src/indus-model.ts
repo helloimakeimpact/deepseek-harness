@@ -8,6 +8,7 @@ import { PiAiAdapter, resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
 export interface IndusHostConnection {
   readonly baseURL: string
   readonly capability: string
+  readonly owner?: Readonly<{ userId: string; workspaceId: string }>
 }
 
 /**
@@ -19,10 +20,24 @@ export function parseIndusHostConnection(value: unknown): IndusHostConnection {
   if (typeof value !== 'object' || value === null || !('baseURL' in value) || !('capability' in value)
     || typeof value.baseURL !== 'string' || typeof value.capability !== 'string'
     || !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/v1$/u.test(value.baseURL)
-    || !/^[A-Za-z0-9_-]{43}$/u.test(value.capability) || Object.keys(value).length !== 2)
+    || !/^[A-Za-z0-9_-]{43}$/u.test(value.capability)
+    || !Object.hasOwn(value, 'baseURL') || !Object.hasOwn(value, 'capability')
+    || Object.keys(value).length !== ('owner' in value ? 3 : 2)
+    || Object.keys(value).some(key => key !== 'baseURL' && key !== 'capability' && key !== 'owner'))
     throw new Error('Invalid private I/O model connection')
   const parsed = new URL(value.baseURL)
   if (Number(parsed.port) > 65535) throw new Error('Invalid private I/O model port')
+  if ('owner' in value) {
+    const owner = value.owner
+    const id = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
+    if (typeof owner !== 'object' || owner === null || !('userId' in owner) || !('workspaceId' in owner)
+      || typeof owner.userId !== 'string' || typeof owner.workspaceId !== 'string'
+      || !Object.hasOwn(owner, 'userId') || !Object.hasOwn(owner, 'workspaceId')
+      || !id.test(owner.userId) || !id.test(owner.workspaceId) || Object.keys(owner).length !== 2)
+      throw new Error('Invalid owned I/O model connection')
+    return Object.freeze({ baseURL: value.baseURL, capability: value.capability,
+      owner: Object.freeze({ userId: owner.userId, workspaceId: owner.workspaceId }) })
+  }
   return Object.freeze({ baseURL: value.baseURL, capability: value.capability })
 }
 
@@ -77,6 +92,12 @@ export class IndusModelAdapter extends LlmAdapter {
           : 'I/O model access is unavailable. Check your workspace and connection before retrying.',
         response.status === 401 || response.status === 403 ? 'MISSING_CREDENTIAL' : 'SERVER',
       )
+    }
+    if (this.connection.owner !== undefined
+      && (response.headers.get('x-io-harness-user') !== this.connection.owner.userId
+        || response.headers.get('x-io-harness-workspace') !== this.connection.owner.workspaceId)) {
+      await response.body.cancel()
+      throw new LlmError('The owned I/O account or credit workspace could not be verified.', 'MISSING_CREDENTIAL')
     }
     if (response.headers.get('content-type')?.split(';')[0]?.trim() !== 'application/json') {
       await response.body.cancel()
@@ -163,4 +184,17 @@ export function indusModelPlugin(connection: IndusHostConnection) {
       })
     },
   }
+}
+
+
+/**
+ * Connect an owned session only to a separately pinned main-process broker.
+ * @param connection - validated private IPC connection carrying approved owner metadata.
+ * @param lifetime - main-process model resource's revocation signal.
+ * @param close - native IPC owner that awaits that dedicated broker's closure.
+ * @returns owned provider lease; an ordinary global desktop connection is refused.
+ */
+export function ownedIndusModelLease(connection: IndusHostConnection, lifetime: AbortSignal, close: () => Promise<void>) {
+  if (connection.owner === undefined) throw new LlmError('Owned I/O sessions require a pinned model connection.', 'INVALID_CONFIG')
+  return Object.freeze({ ...connection.owner, signal: lifetime, adapter: new IndusModelAdapter(connection, lifetime), close })
 }

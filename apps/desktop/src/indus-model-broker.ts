@@ -144,10 +144,14 @@ export class IndusModelBroker {
       throw new Error('Invalid I/O model response')
     }
     const reader = upstream.body.getReader()
+    let cancellation: Promise<void> | undefined
+    const cancelReader = (): Promise<void> => cancellation ??= reader.cancel().catch((_closedStream: unknown) => undefined)
+    const abortReader = (): void => { void cancelReader() }
+    signal.addEventListener('abort', abortReader, { once: true })
     try {
       signal.throwIfAborted()
       const headers: Record<string, string> = { 'content-type': contentType, 'cache-control': 'no-store' }
-      for (const name of ['x-io-request-id', 'x-io-receipt-state', 'retry-after']) {
+      for (const name of ['x-io-request-id', 'x-io-receipt-state', 'retry-after', 'x-io-harness-user', 'x-io-harness-workspace']) {
         const value = upstream.headers.get(name)
         if (value !== null) headers[name] = value
       }
@@ -161,7 +165,8 @@ export class IndusModelBroker {
         if (!response.write(part.value)) await once(response, 'drain', { signal })
       }
     } finally {
-      await reader.cancel().catch((_closedStream: unknown) => undefined)
+      signal.removeEventListener('abort', abortReader)
+      await cancelReader()
       reader.releaseLock()
     }
   }
