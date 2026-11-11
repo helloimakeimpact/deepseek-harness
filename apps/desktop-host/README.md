@@ -1,5 +1,7 @@
 # Desktop host reference
 
+English | [中文](README.zh.md)
+
 The private Node-mode host launches the supported desktop profile through the application boot service. Electron owns its process, shutdown IPC and packaged runtime. The shipped entrypoints are declared in [package.json](package.json) and [tsdown.config.ts](tsdown.config.ts).
 
 ## Owned browser session
