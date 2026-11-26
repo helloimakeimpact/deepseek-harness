@@ -143,6 +143,8 @@ To manage Desktop's plugins, launch Desktop once to initialize its profile, full
 
 Finish CLI commands before updating or uninstalling Desktop; the installer does not coordinate with running commands. The CLI does not supply Office authoring-skill resource paths. Desktop's existing Office setup and Web attachment conversion retain their own resource configuration. `prepare:runtime` copies the launch scripts without compiling a native CLI launcher.
 
+The I/O Harness packaging smoke starts the branded Host with a private test connection that has no funding. A model inference request fails the smoke. The upstream profile uses its ordinary startup path.
+
 <a id="installation-ownership"></a>
 
 ## Installation ownership

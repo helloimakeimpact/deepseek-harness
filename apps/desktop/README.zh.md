@@ -143,6 +143,8 @@ Welcome 加载共享 Toast 的配色和阴影变量，挂载在 body 下的通�
 
 更新或卸载 Desktop 前请结束 CLI 命令；安装程序不与运行中的命令协调。CLI 不提供 Office 创作 skill 的资源路径。Desktop 现有 Office 设置与 Web 附件转换保留各自的资源配置。`prepare:runtime` 复制启动脚本，无需编译原生 CLI 启动器。
 
+I/O Harness 打包冒烟测试通过未获资金授权的私有测试连接启动品牌版 Host。发出模型推理请求会导致测试失败。上游配置使用常规启动路径。
+
 <a id="installation-ownership"></a>
 
 ## 安装归属
