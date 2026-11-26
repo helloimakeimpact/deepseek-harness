@@ -73,6 +73,9 @@
     },
     {
       "path": "../../packages/llm/llm-pi-ai"
+    },
+    {
+      "path": "../../packages/core/tools"
     }
   ]
 }
