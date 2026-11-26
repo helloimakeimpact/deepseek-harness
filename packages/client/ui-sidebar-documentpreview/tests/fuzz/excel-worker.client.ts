@@ -14,7 +14,8 @@ port.on('message', (bytes: Uint8Array<ArrayBuffer>) => { void parseWorkbook(byte
 async function parseWorkbook(bytes: Uint8Array<ArrayBuffer>): Promise<void> {
   const before = bytes.slice()
   try {
-    const limits = { maxBytes: 20_000_000, maxCells: 1_000_000, timeoutMs: 10_000 }
+    const limits = { maxBytes: 20_000_000, maxArchiveEntries: 10_000, maxUncompressedBytes: 128 * 1024 * 1024,
+      maxCells: 1_000_000, timeoutMs: 10_000 }
     const preview = baseline === undefined ? await convertExcel(bytes, 'xlsx', limits) : await baseline.convertXlsx(bytes, limits)
     port.postMessage({ ok: true, preview, inputUnchanged: before.every((value, index) => value === bytes[index]) })
   } catch (error) {

@@ -16,7 +16,7 @@ describe.each([['Node', ExcelJS], ['browser bundle', browserExcel]] as const)('%
   it.each(excelXmlCases)('preserves comments and Tables in %s', async (name) => {
     const source = await excelXmlFixture(name)
     const original = source.slice()
-    const archive = new XlsxPreviewArchive(source)
+    const archive = await XlsxPreviewArchive.open(source, limits)
     const retained = archive.withoutDrawings()
     const workbook = new parser.Workbook()
     await workbook.xlsx.load(retained.buffer, { ignoreNodes: ['drawing'] })
@@ -80,12 +80,12 @@ it('preserves text split across escaped text and CDATA segments', async () => {
   expect(await convertExcel(new Uint8Array(zipSync(files)), 'xlsx', limits)).toEqual(await convertExcel(source, 'xlsx', limits))
 })
 
-it('finds a drawing owned by a part at the package root', () => {
-  const archive = new XlsxPreviewArchive(new Uint8Array(zipSync({
+it('finds a drawing owned by a part at the package root', async () => {
+  const archive = await XlsxPreviewArchive.open(new Uint8Array(zipSync({
     '_rels/root.xml.rels': strToU8('<Relationships><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="drawing.xml"/></Relationships>'),
     'drawing.xml': strToU8('<wsDr><chart/></wsDr>'),
     '_rels/drawing.xml.rels': strToU8('<Relationships/>'),
-  })))
+  })), limits)
   expect(Object.keys(unzipSync(archive.withoutDrawings()))).toEqual(['_rels/root.xml.rels'])
   expect([...archive.unsupportedFeatures]).toEqual(['charts'])
 })

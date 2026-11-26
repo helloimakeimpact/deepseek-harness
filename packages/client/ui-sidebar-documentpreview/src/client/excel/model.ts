@@ -1,15 +1,9 @@
 /** Shared display cells, resource limits, and parser failure categories. */
 import { update as formatNumber, type Cell, type Sheet, type SheetConfig } from '@fortune-sheet/core'
+import type { Config } from '../../config.ts'
 
-/** Resource limits applied before allocating FortuneSheet's dense cell matrices. */
-export interface ExcelLimits {
-  /** Maximum source file bytes. */
-  maxBytes: number
-  /** Maximum combined rectangular cell area across worksheets. */
-  maxCells: number
-  /** Maximum time allowed for one parser Worker. */
-  timeoutMs: number
-}
+/** File, ZIP extraction, worksheet area, and Worker lifetime limits. */
+export type ExcelLimits = Config['excel']
 
 /** Content categories reported in stable order when XLSX preview omits them. */
 export const EXCEL_UNSUPPORTED_FEATURES = ['charts', 'images', 'shapes', 'conditionalFormatting'] as const

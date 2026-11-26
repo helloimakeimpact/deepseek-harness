@@ -18,6 +18,10 @@ export interface Config {
   excel: {
     /** Maximum source file bytes. */
     maxBytes: number
+    /** Maximum ZIP entries admitted to one XLSX preview. */
+    maxArchiveEntries: number
+    /** Maximum combined decoded ZIP entry bytes in one XLSX preview. */
+    maxUncompressedBytes: number
     /** Maximum combined rectangular cell area across worksheets. */
     maxCells: number
     /** Maximum parser Worker lifetime in milliseconds. */
@@ -35,6 +39,8 @@ export const Config: z<{ office?: Partial<Config['office']>; excel?: Partial<Con
   }),
   excel: z.object({
     maxBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(16 * 1024 * 1024),
+    maxArchiveEntries: z.natural().min(1).max(65_534).default(10_000),
+    maxUncompressedBytes: z.natural().min(1).max(512 * 1024 * 1024).default(128 * 1024 * 1024),
     maxCells: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(250_000),
     timeoutMs: z.natural().min(1).max(2_147_483_647).default(15_000),
   }),

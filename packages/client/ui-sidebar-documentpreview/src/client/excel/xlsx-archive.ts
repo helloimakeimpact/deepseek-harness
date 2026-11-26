@@ -1,36 +1,84 @@
 /** XLSX preview copies without DrawingML parts; worksheet XML and source bytes remain untouched. */
-import { unzipSync, zipSync, type Unzipped } from 'fflate'
+import { ZipReader, Uint8ArrayReader, type Entry } from '@zip.js/zip.js/lib/zip-core-native.js'
+import { strToU8, zipSync } from 'fflate'
 import { XMLParser } from 'fast-xml-parser'
-import type { ExcelUnsupportedFeature } from './model.ts'
+import { ExcelPreviewError } from './error.ts'
+import type { ExcelLimits, ExcelUnsupportedFeature } from './model.ts'
+
+type ArchiveLimits = Pick<ExcelLimits, 'maxArchiveEntries' | 'maxUncompressedBytes'>
+
+/** Read an entry into its validated size and reject decoded excess or truncation. */
+async function readEntry(entry: Entry): Promise<Uint8Array<ArrayBuffer>> {
+  const output = new Uint8Array(entry.uncompressedSize)
+  if (entry.directory) return output
+  let offset = 0
+  await entry.getData(new WritableStream<Uint8Array>({
+    write(chunk) {
+      if (chunk.byteLength > output.byteLength - offset) throw new ExcelPreviewError('invalid')
+      output.set(chunk, offset)
+      offset += chunk.byteLength
+    },
+  }))
+  if (offset !== output.byteLength) throw new ExcelPreviewError('invalid')
+  return output
+}
 
 /** Owns the unpacked preview copy and its detected unsupported content. */
 export class XlsxPreviewArchive {
   /** Detected workbook content that the preview does not display. */
   readonly unsupportedFeatures = new Set<ExcelUnsupportedFeature>()
-  private readonly files: Unzipped
   private readonly parts = new Map<string, Uint8Array>()
 
-  /**
-   * Read an archive without modifying the borrowed source buffer.
-   * @param bytes - Complete XLSX source bytes.
-   * @throws When ZIP entries have ASCII case-equivalent names.
-   */
-  constructor(private readonly bytes: Uint8Array<ArrayBuffer>) {
-    this.files = unzipSync(bytes)
-    for (const [path, bytes] of Object.entries(this.files)) {
-      if (path.endsWith('/')) continue
-      const key = partKey(path)
-      if (this.parts.has(key)) throw new Error(`Ambiguous XLSX part: ${path}`)
-      this.parts.set(key, bytes)
+  private constructor(private readonly files: ReadonlyMap<string, Uint8Array>) {
+    for (const [path, bytes] of files) {
+      if (!path.endsWith('/')) this.parts.set(partKey(path), bytes)
     }
   }
 
   /**
+   * Verify declared ZIP budgets before extracting any part and check actual decoded sizes.
+   * @param bytes - Complete borrowed XLSX source bytes.
+   * @param limits - Per-workbook entry and expansion limits.
+   * @returns Verified parts for a separately generated preview archive.
+   * @throws When an archive exceeds its limits, disagrees with its directory or has ambiguous parts.
+   */
+  static async open(bytes: Uint8Array<ArrayBuffer>, limits: ArchiveLimits): Promise<XlsxPreviewArchive> {
+    const reader = new ZipReader(new Uint8ArrayReader(bytes), {
+      useWebWorkers: false, strictness: 'strict', checkOverlappingEntry: true, checkCrc32: true,
+    })
+    try {
+      const entries: Entry[] = []
+      const names = new Set<string>()
+      let remaining = limits.maxUncompressedBytes
+      let archiveBytes = 22 // End of central directory record in the preview ZIP.
+      for await (const entry of reader.getEntriesGenerator()) {
+        const { filename, uncompressedSize, compressionMethod, encrypted } = entry
+        const name = partKey(filename)
+        const nameBytes = strToU8(filename).byteLength
+        if (name === '__proto__' || nameBytes === 0 || nameBytes > 0xffff || names.has(name)
+          || !Number.isSafeInteger(uncompressedSize) || uncompressedSize < 0 || (entry.directory && uncompressedSize !== 0)
+          || encrypted || (compressionMethod !== 0 && compressionMethod !== 8)) throw new ExcelPreviewError('invalid')
+        // Stored preview entries have a 30-byte local and 46-byte central header.
+        archiveBytes += uncompressedSize + 76 + 2 * nameBytes
+        if (entries.length >= limits.maxArchiveEntries || uncompressedSize > remaining || archiveBytes >= 0xffff_ffff) {
+          throw new ExcelPreviewError('tooLarge')
+        }
+        entries.push(entry)
+        names.add(name)
+        remaining -= uncompressedSize
+      }
+      const files = new Map<string, Uint8Array>()
+      for (const entry of entries) files.set(entry.filename, await readEntry(entry))
+      return new XlsxPreviewArchive(files)
+    } finally { await reader.close() }
+  }
+
+  /**
    * Omit DrawingML parts before ExcelJS parses them; callers must also ignore worksheet drawing references.
-   * @returns Source bytes when no parts were omitted, otherwise an uncompressed temporary ZIP.
+   * @returns A stored ZIP made only from verified parts.
    */
   withoutDrawings(): Uint8Array<ArrayBuffer> {
-    const entries = Object.entries(this.files)
+    const entries = [...this.files]
     const omitted = new Set<string>()
     for (const [path, bytes] of entries) {
       // ExcelJS also discovers unreferenced drawings in its conventional directory.
@@ -61,7 +109,7 @@ export class XlsxPreviewArchive {
       }).parse(decodeXml(bytes))
     }
     const retained = entries.filter(([path]) => !omitted.has(partKey(path)))
-    return retained.length === entries.length ? this.bytes : new Uint8Array(zipSync(Object.fromEntries(retained), { level: 0 }))
+    return new Uint8Array(zipSync(Object.fromEntries(retained), { level: 0 }))
   }
 
   private inspectContent(bytes: Uint8Array): void {
