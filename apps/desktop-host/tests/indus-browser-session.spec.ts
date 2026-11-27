@@ -17,6 +17,7 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 import { OwnedBrowserLauncher, parseOwnedBrowserCommand } from '../src/indus-browser-launcher.ts'
+import { listenOwnedBrowserCommands } from '../src/indus-browser-http.ts'
 import { OwnedBrowserSession } from '../src/indus-browser-session.ts'
 import type { OwnedBrowserApproval, OwnedBrowserSessionOptions } from '../src/indus-browser-session.ts'
 import type { BrowserExecutionMode, BrowserSessionPolicy } from '../src/indus-browser-policy.ts'
@@ -452,5 +453,58 @@ describe('owned browser narrow authenticated launcher', () => {
       { protocol, type: 'prompt', id: 'id', text: 'x'.repeat(65537) }, { protocol, type: 'status', method: 'tools/execute' },
       { protocol, type: 'unknown' }, { protocol, type: 'prompt', id: 'id', text: 'text', extra: true }])
       expect(() => parseOwnedBrowserCommand(value)).toThrow()
+  })
+})
+
+describe('owned native command carrier', () => {
+  it('serves the exact approved origin, admits a stable prompt once and reports native teardown', async () => {
+    const f = await runtime()
+    const { session, agent } = await f.create()
+    const launcher = new OwnedBrowserLauncher(session)
+    const carrier = await listenOwnedBrowserCommands(launcher)
+    onTestFinished(() => carrier.close('owner_disposed'))
+    const endpoint = new URL('/owned-runtime/v1/command', carrier.origin)
+    const { binding, capability } = launcher.handoff()
+    expect(binding).toMatchObject({ policyDigest: session.status().policyDigest, mode: 'observe',
+      sessionId: f.policy.sessionId, canonicalRoot: f.root, expiresInMs: expect.any(Number) })
+    expect(binding.expiresInMs).toBeGreaterThan(0)
+    expect(binding.expiresInMs).toBeLessThanOrEqual(f.policy.lifetimeMs)
+    expect(binding).not.toHaveProperty('lifetimeMs')
+    const headers = { Origin: f.policy.applicationOrigin, Authorization: capability.authorization,
+      'Content-Type': 'application/json' }
+    const send = (body: object, extra: Record<string, string> = {}, url = endpoint) =>
+      fetch(url, { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify({ protocol: session.policy.protocol, ...body }) })
+
+    const preflightHeaders = { Origin: f.policy.applicationOrigin, 'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'authorization,content-type', 'Access-Control-Request-Private-Network': 'true' }
+    const preflight = await fetch(endpoint, { method: 'OPTIONS', headers: preflightHeaders })
+    expect(preflight.status).toBe(204)
+    expect(preflight.headers.get('access-control-allow-origin')).toBe(f.policy.applicationOrigin)
+    expect(preflight.headers.get('access-control-allow-private-network')).toBe('true')
+    const wrongOrigin = await fetch(endpoint, { method: 'OPTIONS', headers: { ...preflightHeaders, Origin: 'https://example.invalid' } })
+    expect(wrongOrigin.status).toBe(403)
+    expect(wrongOrigin.headers.has('access-control-allow-origin')).toBe(false)
+
+    expect((await send({ type: 'status' }, { Authorization: `Bearer ${'a'.repeat(43)}` })).status).toBe(401)
+    expect((await send({ type: 'status' }, { Cookie: 'session=synthetic' })).status).toBe(403)
+    expect((await send({ type: 'status' }, {}, new URL('?debug=1', endpoint))).status).toBe(404)
+    expect((await send({ type: 'status', workspaceId: 'other' })).status).toBe(400)
+    expect((await send({ type: 'prompt', id: 'too-big', text: '\0'.repeat(70 * 1024) })).status).toBe(413)
+    expect(f.adapter.requests).toHaveLength(0)
+
+    const command = { type: 'prompt', id: 'browser-prompt', text: 'Question' }
+    expect(await (await send(command)).json()).toMatchObject({ receipt: { id: command.id, duplicate: false } })
+    expect(await (await send(command)).json()).toMatchObject({ receipt: { id: command.id, duplicate: true } })
+    await agent.whenIdle()
+    expect(f.adapter.requests).toHaveLength(1)
+    expect(await (await send({ type: 'disconnect' })).json()).toMatchObject({ receipt: null,
+      status: { state: 'revoked', teardown: 'stopped', reason: 'disconnect' } })
+    expect((await send({ type: 'heartbeat' })).status).toBe(409)
+    expect(await (await send({ type: 'status' })).json()).toMatchObject({ status: { teardown: 'stopped' } })
+    const closed = carrier.close('owner_disposed')
+    expect(carrier.close('logout')).toBe(closed)
+    await closed
+    await expect(send({ type: 'status' })).rejects.toThrow()
+    expect(f.lease.close).toHaveBeenCalledOnce()
   })
 })

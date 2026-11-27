@@ -214,6 +214,19 @@ export class OwnedBrowserPolicy {
     return effect === 'read' || effect === 'plan' ? undefined : this.#fingerprint(input)
   }
 
+  /** Report the whole-millisecond lease remainder after checking both native clocks.
+   * @returns a positive duration for the already approved browser handoff.
+   */
+  remainingLifetimeMs(): number {
+    this.#requireLive()
+    const remaining = Math.floor(this.#policy.lifetimeMs - this.#elapsed)
+    if (remaining <= 0) {
+      this.revoke()
+      throw new BrowserPolicyFailure('session_ended', 'The owned browser session ended')
+    }
+    return remaining
+  }
+
   /** Called only after authenticated heartbeat receipt; never renews the lease. */
   heartbeat(): void {
     this.#requireLive()

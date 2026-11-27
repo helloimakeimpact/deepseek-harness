@@ -222,6 +222,17 @@ export class OwnedBrowserSession {
     }
   }
 
+  /** State the approved policy and remaining time for the trusted local handoff.
+   * @returns immutable identity, root, mode, policy digest and remaining lease.
+   */
+  handoffBinding() {
+    this.#authority.requireAgent(this.#agent)
+    this.#requireLease()
+    const expiresInMs = this.#authority.remainingLifetimeMs()
+    const { lifetimeMs: _lifetime, ...binding } = this.policy
+    return Object.freeze({ ...binding, policyDigest: this.#authority.policyDigest, expiresInMs })
+  }
+
   /** Read lifecycle only; this is not per-prompt completion or a tool execution API.
    * @returns detached lifecycle fields, including teardown failure.
    */

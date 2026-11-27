@@ -68,6 +68,13 @@ export class OwnedBrowserLauncher {
       userId: this.session.policy.userId, workspaceId: this.session.policy.workspaceId })
   }
 
+  /** Issue handoff metadata and authority to the verified browser in one operation.
+   * @returns immutable metadata and a capability that the caller must deliver in memory.
+   */
+  handoff() {
+    return Object.freeze({ binding: this.session.handoffBinding(), capability: this.capability() })
+  }
+
   /**
    * Authenticate and dispatch one allowlisted command. Authenticated status stays
    * readable after revocation; terminal sessions cannot admit further work.

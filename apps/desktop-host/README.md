@@ -12,4 +12,6 @@ The policy expires within fifteen minutes and aborts after five seconds without 
 
 [OwnedBrowserSession](src/indus-browser-session.ts) binds a real Agent to the policy and its dedicated model lease. Prompt cancellation preserves a valid session for continuation. Owner revocation closes admission, disposes the Agent and waits for the model lease to close. The private [launcher](src/indus-browser-launcher.ts) accepts a limited command set for the exact origin and memory-only bearer. The carrier must verify the browser identity and obtain local approval before issuing that bearer.
 
+[The loopback command carrier](src/indus-browser-http.ts) accepts only the approved HTTPS origin and exact command path. It bounds JSON requests, passes the private bearer to the launcher and closes its sockets with the owned session. Its address and bearer go only to the browser selected by the native owner.
+
 The shipped desktop entrypoint does not mount this launcher. Browser delivery requires a verified carrier and an execution environment with tested filesystem, process and network isolation. The private model lease requires the I/O gateway's account and workspace binding response. The launcher exposes no general Host RPC.
