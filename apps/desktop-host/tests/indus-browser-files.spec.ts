@@ -1,12 +1,14 @@
 /** Executes the compiled private helper under the host's real macOS kernel. */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { OwnedBrowserFiles, ownedBrowserFileSandboxProfile } from '../src/indus-browser-files.ts'
 import type { OwnedBrowserFileOptions } from '../src/indus-browser-files.ts'
+import { stageOwnedBrowserSnapshot } from '../src/indus-browser-snapshot.ts'
 import type { BrowserExecutionMode } from '../src/indus-browser-policy.ts'
 
 const nativeSource = fileURLToPath(new URL('../native/indus-browser-files.c', import.meta.url))
@@ -134,6 +136,49 @@ describe.runIf(process.platform === 'darwin')('owned macOS file helpers', () => 
     await access.create('exact', Buffer.alloc(32, 'z'))
     expect(await access.read('exact')).toEqual(Buffer.alloc(32, 'z'))
   })
+
+  it('stages only native-selected files and removes the private copy without changing the workspace', async () => {
+    const f = await fixture('observe')
+    await writeFile(join(f.root, 'unselected'), 'outside this transfer')
+    const access = await f.open()
+    const snapshot = await stageOwnedBrowserSnapshot(access, ['nested/inside'], 32, noAbort)
+    onTestFinished(() => snapshot.close())
+    expect((await stat(snapshot.directory)).mode & 0o777).toBe(0o700)
+    expect(await readdir(snapshot.directory)).toEqual(['nested'])
+    expect(await readFile(join(snapshot.directory, 'nested', 'inside'), 'utf8')).toBe('selected data')
+    expect(snapshot.totalBytes).toBe(13)
+    expect(snapshot.files).toEqual([{ path: 'nested/inside', bytes: 13,
+      sha256: createHash('sha256').update('selected data').digest('hex') }])
+    expect(Object.isFrozen(snapshot.files)).toBe(true)
+    const close = snapshot.close()
+    expect(snapshot.close()).toBe(close)
+    await close
+    await expect(readFile(join(snapshot.directory, 'nested', 'inside'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(f.root, 'nested', 'inside'), 'utf8')).toBe('selected data')
+  })
+
+  it('rejects ambiguous selected paths before reading any workspace files', async () => {
+    const read = vi.fn(() => Promise.resolve(Buffer.from('selected')))
+    for (const paths of [['/etc/hosts'], ['../elsewhere'], ['nested//name'], ['nested\\name'], ['duplicate', 'duplicate'],
+      ['nested', 'nested/name'], ['nested/name', 'nested'], ['Folder/a', 'folder/b'], ['caf\u00e9', 'cafe\u0301']])
+      await expect(stageOwnedBrowserSnapshot({ read }, paths, 32, noAbort)).rejects.toThrow(/workspace snapshot path/i)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('removes partial staging when the total byte allowance is exhausted or the owner aborts', async () => {
+    const destination = await mkdtemp(join(tmpdir(), 'indus-owned-snapshot-destination-'))
+    vi.stubEnv('TMPDIR', destination)
+    onTestFinished(async () => { vi.unstubAllEnvs(); await rm(destination, { recursive: true, force: true }) })
+    const read = vi.fn(() => Promise.resolve(Buffer.from('selected')))
+    await expect(stageOwnedBrowserSnapshot({ read }, ['first', 'second'], 12, noAbort)).rejects.toThrow(/size allowance/)
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(await readdir(destination)).toEqual([])
+    const lifetime = new AbortController()
+    const cancelled = { async read() { lifetime.abort(); return Buffer.from('selected') } }
+    await expect(stageOwnedBrowserSnapshot(cancelled, ['first'], 32, lifetime.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(await readdir(destination)).toEqual([])
+  })
+
 
   async function childPid(path: string): Promise<number> {
     let pid = 0

@@ -47,12 +47,32 @@ export interface OwnedBrowserSessionStatus {
 /** Terminal reasons do not imply that operating-system descendants were confined. */
 export type BrowserSessionEndReason = 'revoke' | 'logout' | 'disconnect' | 'watchdog' | 'owner_disposed' | 'model_lease_ended' | 'startup_failed'
 
+/**
+ * A launcher-owned execution environment bound to the approved source root and mode.
+ * Its signal aborts on loss of the environment. Close blocks until its work and resources have stopped.
+ */
+export interface OwnedBrowserExecutionEnvironment {
+  readonly canonicalRoot: string
+  readonly mode: BrowserSessionPolicy['mode']
+  readonly signal: AbortSignal
+  /** Revoke execution and await the guest's processes and staged resources closing. */
+  close(): Promise<void>
+}
+
+function closeSessionResources(options: OwnedBrowserSessionOptions): Promise<unknown[]> {
+  return Promise.allSettled([
+    Promise.resolve().then(() => options.environment.close()),
+    Promise.resolve().then(() => options.lease.close()),
+  ]).then(results => results.flatMap(result => result.status === 'rejected' ? [result.reason] : []))
+}
+
 /** Trusted native composition; neither a browser request nor a generic Host RPC. */
 export interface OwnedBrowserSessionOptions {
   readonly policy: unknown
   readonly tools: readonly BrowserToolRule[]
   readonly model: string
   readonly lease: OwnedBrowserModelLease
+  readonly environment: OwnedBrowserExecutionEnvironment
   /** Local launcher UI only; rejection denies the call. Must honor cancellation. */
   readonly approve: (request: OwnedBrowserApproval, signal: AbortSignal) => Promise<boolean>
 }
@@ -100,7 +120,7 @@ function reportCleanupFailure(ctx: Context, failures: unknown[]): void {
 
 /**
  * Owns one handle in an otherwise dedicated runtime. Revocation closes authority
- * synchronously; teardown awaits actual Agent disposal before reporting stopped.
+ * synchronously; teardown awaits the execution environment, model lease and actual Agent disposal before reporting stopped.
  * Cleanup failure remains visible as failed and is logged by the owning context.
  */
 export class OwnedBrowserSession {
@@ -122,8 +142,8 @@ export class OwnedBrowserSession {
   /**
    * Compose and publish exactly one Agent through the native factory.
    * @param ctx - dedicated context with tools, agents and llm services, no other Agents or model adapters.
-   * @param options - trusted launcher composition and a pinned native model lease.
-   * @returns ready owner; this call takes ownership of the lease and awaits cleanup on every failed startup.
+   * @param options - trusted launcher composition, execution environment and pinned native model lease.
+   * @returns ready owner; this call owns both resources and awaits cleanup on every failed startup.
    */
   static async create(ctx: Context, options: OwnedBrowserSessionOptions): Promise<OwnedBrowserSession> {
     let createdOwner: OwnedBrowserSession | undefined
@@ -168,14 +188,15 @@ export class OwnedBrowserSession {
     } catch (error) {
       if (createdOwner !== undefined) await createdOwner.close('startup_failed')
       else {
-        try { await options.lease.close() }
-        catch (cleanupError) { reportCleanupFailure(ctx, [cleanupError]) }
+        const failures = await closeSessionResources(options)
+        if (failures.length > 0) reportCleanupFailure(ctx, failures)
       }
       throw error
     }
   }
 
   #install(): void {
+    this.#requireEnvironment()
     this.#requireLease()
     if (!/^[A-Za-z0-9][A-Za-z0-9/_.:-]{0,199}$/u.test(this.options.model))
       throw new BrowserPolicyFailure('invalid_policy', 'Invalid owned model selection')
@@ -188,9 +209,16 @@ export class OwnedBrowserSession {
     }.bind(this))
     const watchdog = (): void => { void this.close('watchdog') }
     const leaseEnded = (): void => { void this.close('model_lease_ended') }
+    const environmentEnded = (): void => { void this.close('owner_disposed') }
     this.signal.addEventListener('abort', watchdog, { once: true })
     this.options.lease.signal.addEventListener('abort', leaseEnded, { once: true })
-    this.#release.push(() => { this.signal.removeEventListener('abort', watchdog); this.options.lease.signal.removeEventListener('abort', leaseEnded) })
+    this.options.environment.signal.addEventListener('abort', environmentEnded, { once: true })
+    this.#release.push(() => {
+      this.signal.removeEventListener('abort', watchdog)
+      this.options.lease.signal.removeEventListener('abort', leaseEnded)
+      this.options.environment.signal.removeEventListener('abort', environmentEnded)
+    })
+    this.#requireEnvironment()
     this.#requireLease()
   }
 
@@ -198,6 +226,12 @@ export class OwnedBrowserSession {
   get policy(): Readonly<BrowserSessionPolicy> { return this.#authority.policy }
   /** Session cancellation, revoked before asynchronous cleanup starts. */
   get signal(): AbortSignal { return this.#authority.signal }
+
+  #requireEnvironment(): void {
+    const environment = this.options.environment
+    if (environment.signal.aborted || environment.canonicalRoot !== this.policy.canonicalRoot || environment.mode !== this.policy.mode)
+      throw new BrowserPolicyFailure('invalid_policy', 'The execution environment does not match the approved workspace and mode')
+  }
 
   #requireLease(): void {
     if (this.options.lease.signal.aborted || this.options.lease.userId !== this.policy.userId
@@ -271,7 +305,7 @@ export class OwnedBrowserSession {
   }
 
   /**
-   * Revoke immediately and await the owned Agent, including in-flight native tools.
+   * Revoke immediately and await the execution environment, model lease and owned Agent.
    * @param reason - authenticated transport or local native owner's terminal reason.
    * @returns terminal view; failed means cleanup did not establish quiescence.
    */
@@ -289,6 +323,10 @@ export class OwnedBrowserSession {
 
   async #finishClose(): Promise<OwnedBrowserSessionStatus> {
     const failures: unknown[] = []
+    const environment = Promise.resolve().then(() => this.options.environment.close()).then(
+      () => [],
+      (error: unknown) => [error],
+    )
     try {
       if (this.#handle === undefined && this.#creating !== undefined) {
         try { this.#handle = await this.#creating }
@@ -297,6 +335,7 @@ export class OwnedBrowserSession {
       if (this.#handle !== undefined) await this.#handle.dispose()
     } catch (error) { failures.push(error) }
     try { await this.options.lease.close() } catch (error) { failures.push(error) }
+    failures.push(...await environment)
     for (const release of this.#release.reverse()) {
       try { await release() } catch (error) { failures.push(error) }
     }

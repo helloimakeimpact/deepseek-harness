@@ -42,7 +42,10 @@ async function runtime(script: ConstructorParameters<typeof MockAdapter>[0] = [t
   const lifetime = new AbortController()
   const lease = { userId: policy.userId, workspaceId: policy.workspaceId, adapter,
     signal: lifetime.signal, close: vi.fn(() => Promise.resolve()) }
-  const options: OwnedBrowserSessionOptions = { policy, model: 'io/harness-primary', lease,
+  const environmentLifetime = new AbortController()
+  const environment = { canonicalRoot: root, mode, signal: environmentLifetime.signal,
+    close: vi.fn(() => Promise.resolve()) }
+  const options: OwnedBrowserSessionOptions = { policy, model: 'io/harness-primary', lease, environment,
     tools: [{ name: 'read_file', effect: 'read' }, { name: 'plan_task', effect: 'plan' }, { name: 'write_file', effect: 'write' },
       { name: 'run_command', effect: 'shell' }, { name: 'fetch_url', effect: 'network' }], approve: vi.fn(() => Promise.resolve(false)) }
   const registration = vi.spyOn(ctx.llm, 'registerAdapter')
@@ -52,7 +55,7 @@ async function runtime(script: ConstructorParameters<typeof MockAdapter>[0] = [t
     const agent = ctx.agents.get(SessionId(policy.sessionId))!
     return { session, agent, wrapped: registration.mock.calls[0]![1] }
   }
-  return { ctx, root, policy, adapter, lifetime, lease, options, create }
+  return { ctx, root, policy, adapter, lifetime, lease, environment, environmentLifetime, options, create }
 }
 
 class DrainingAdapter extends LlmAdapter {
@@ -271,6 +274,41 @@ describe('owned browser native Agent lifecycle', () => {
     expect(session.status()).toMatchObject({ state: 'revoked', reason: 'model_lease_ended' })
     expect(await session.close('revoke')).toMatchObject({ teardown: 'stopped', reason: 'model_lease_ended' })
     expect(f.ctx.agents.list()).toEqual([])
+  })
+
+  it('revokes on environment loss and waits for its cleanup evidence', async () => {
+    const f = await runtime()
+    const closing = Promise.withResolvers<undefined>(), started = Promise.withResolvers<undefined>()
+    onTestFinished(() => closing.resolve(undefined))
+    f.environment.close.mockImplementation(() => { started.resolve(undefined); return closing.promise })
+    const { session } = await f.create()
+    f.environmentLifetime.abort()
+    const stopped = session.close('revoke')
+    await started.promise
+    expect(session.status()).toMatchObject({ state: 'revoked', teardown: 'pending' })
+    expect(() => session.prompt('too-late', 'Do work')).toThrow()
+    closing.resolve(undefined)
+    expect(await stopped).toMatchObject({ state: 'revoked', teardown: 'stopped', reason: 'owner_disposed' })
+    expect(f.environment.close).toHaveBeenCalledOnce()
+    expect(f.lease.close).toHaveBeenCalledOnce()
+  })
+
+  it('closes a mismatched environment and lease without starting an Agent', async () => {
+    const f = await runtime()
+    await expect(f.create({ environment: { ...f.environment, mode: 'run' } })).rejects.toMatchObject({ code: 'invalid_policy' })
+    expect(f.ctx.agents.list()).toEqual([])
+    expect(f.adapter.requests).toEqual([])
+    expect(f.environment.close).toHaveBeenCalledOnce()
+    expect(f.lease.close).toHaveBeenCalledOnce()
+  })
+
+  it('reports failed teardown when the execution environment cannot confirm cleanup', async () => {
+    const f = await runtime()
+    f.environment.close.mockRejectedValue(new Error('synthetic guest cleanup failure'))
+    const { session } = await f.create()
+    expect(await session.close('disconnect')).toMatchObject({ teardown: 'failed' })
+    expect(f.ctx.agents.list()).toEqual([])
+    expect(f.lease.close).toHaveBeenCalledOnce()
   })
 
   it('owner context disposal waits for the owned model transfer close', async () => {
