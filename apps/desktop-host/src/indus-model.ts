@@ -78,7 +78,7 @@ export class IndusModelAdapter extends LlmAdapter {
     return AbortSignal.any([this.lifetime, ...signal === undefined ? [] : [signal]])
   }
 
-  async #adapter(signal?: AbortSignal): Promise<PiAiAdapter> {
+  async #adapter(signal?: AbortSignal, model?: string): Promise<PiAiAdapter> {
     const combined = AbortSignal.any([this.lifetime, AbortSignal.timeout(15_000), ...signal === undefined ? [] : [signal]])
     const response = await this.read(`${this.connection.baseURL}/models`, {
       headers: { authorization: `Bearer ${this.connection.capability}` },
@@ -123,6 +123,10 @@ export class IndusModelAdapter extends LlmAdapter {
     catch (_invalidJson: unknown) { throw new LlmError('I/O model catalogue is invalid.', 'INVALID_CONFIG') }
     combined.throwIfAborted()
     const models = parseCatalog(raw)
+    if (models.length === 0)
+      throw new LlmError('No I/O models are available to this workspace. Check the workspace connection and model routes.', 'MISSING_CREDENTIAL')
+    if (model !== undefined && !models.some(entry => entry.id === model))
+      throw new LlmError('The selected model is no longer available to this workspace. Choose a current I/O model.', 'INVALID_CONFIG')
     const profiles = resolveProfiles({
       'indus-orbit': {
         displayName: 'Indus Orbit · I/O', api: 'openai-completions', baseURL: this.connection.baseURL,
@@ -152,10 +156,10 @@ export class IndusModelAdapter extends LlmAdapter {
     }
   }
   override async resolveModel(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo> {
-    return (await this.#adapter(signal)).resolveModel(provider, model, signal)
+    return (await this.#adapter(signal, model)).resolveModel(provider, model, signal)
   }
   override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
-    const adapter = await this.#adapter(signal)
+    const adapter = await this.#adapter(signal, model)
     const prepared = await adapter.prepareCall(provider, model, signal)
     return {
       model: prepared.model,
@@ -163,7 +167,7 @@ export class IndusModelAdapter extends LlmAdapter {
     }
   }
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    const adapter = await this.#adapter(options.signal)
+    const adapter = await this.#adapter(options.signal, options.model)
     yield* adapter.stream({ ...options, signal: this.#requestSignal(options.signal) })
   }
 }

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/desktop-host/README.md
 /desktop-host-reference:
-  en: b978239496025d73
-  zh: c71400a5f5b2eadc
+  en: 221860a823603448
+  zh: 835df21d2331685f
 /desktop-host-reference/owned-browser-session:
   en: a0fb6fb41d9b2323
   zh: 54f2a94590a58943

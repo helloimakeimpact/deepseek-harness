@@ -27,6 +27,7 @@ async function fixture(clear = (): Promise<void> => Promise.resolve()) {
   const root = await mkdtemp(join(tmpdir(), 'indus-model-composition-'))
   onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
   let connected = true
+  let catalogueAvailable = true
   let tools = false
   let failPaid = false
   let stopHost = (): Promise<void> => Promise.resolve()
@@ -42,7 +43,7 @@ async function fixture(clear = (): Promise<void> => Promise.resolve()) {
       if (url.endsWith('/oauth/token')) return Promise.resolve(Response.json({ access_token: 'synthetic-main-access', refresh_token: 'synthetic-refresh-next', token_type: 'bearer', expires_in: 3600 }))
       if (url.endsWith('/oauth/userinfo')) return Promise.resolve(Response.json({ sub: '22222222-2222-4222-8222-222222222222', email: 'member@example.test', email_verified: true }))
       if (!connected) return Promise.resolve(Response.json({ error: { message: 'I/O approval required' } }, { status: 403 }))
-      if (url.endsWith('/v1/models')) return Promise.resolve(Response.json(catalogue))
+      if (url.endsWith('/v1/models')) return Promise.resolve(Response.json(catalogueAvailable ? catalogue : { ...catalogue, data: [] }))
       if (typeof init?.body !== 'string') throw new Error('Expected a serialized model request')
       wire.push({ url, headers: new Headers(init.headers), body: JSON.parse(init.body) as Record<string, unknown> })
       if (failPaid) return Promise.resolve(Response.json({ error: { message: 'Synthetic unknown provider outcome' } }, { status: 503 }))
@@ -86,6 +87,7 @@ async function fixture(clear = (): Promise<void> => Promise.resolve()) {
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()
   return {
     ctx, wire, auth, connection, config, lost, stopped: stopped.promise,
+    setCatalogueAvailable: (value: boolean) => { catalogueAvailable = value },
     setConnected: (value: boolean) => { connected = value },
     useTools: () => { tools = true }, failPaid: () => { failPaid = true },
   }
@@ -152,9 +154,20 @@ describe('Indus model Loader composition', () => {
     expect(f.wire).toHaveLength(1)
     expect(f.wire[0]?.url).toBe('https://jpwvgpnbkrktipwhvqss.supabase.co/functions/v1/io-harness/v1/chat/completions')
     expect(f.wire[0]?.headers.get('authorization')).toBe('Bearer synthetic-main-access')
+    expect(f.wire[0]?.body).not.toHaveProperty('store')
     expect(f.connection.capability).not.toContain('synthetic-main-access')
     expect(await readFile(f.config, 'utf8')).not.toContain(f.connection.capability)
     expect(JSON.stringify(f.ctx.llm.listProviders())).not.toContain('synthetic-main-access')
+  })
+
+  it('refuses stale model selection when the current workspace catalogue is empty or changed', async () => {
+    const f = await fixture()
+    const adapter = new IndusModelAdapter(f.connection, new AbortController().signal)
+    await expect(adapter.prepareCall('indus-orbit', 'io/removed-model')).rejects.toThrow('selected model is no longer available')
+    f.setCatalogueAvailable(false)
+    expect(await f.ctx.llm.listModels('indus-orbit')).toEqual([])
+    await expect(adapter.prepareCall('indus-orbit', 'io/harness-primary')).rejects.toThrow('No I/O models are available')
+    expect(f.wire).toHaveLength(0)
   })
 
   it('preserves tools and the earlier conversation when appending a tool result', async () => {

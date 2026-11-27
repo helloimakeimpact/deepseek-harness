@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 The private Node-mode host launches the supported desktop profile through the application boot service. Electron owns its process, shutdown IPC and packaged runtime. The shipped entrypoints are declared in [package.json](package.json) and [tsdown.config.ts](tsdown.config.ts).
 
+The private I/O model adapter checks the current workspace catalogue before preparing each turn. An empty catalogue leaves the model selector empty, and a saved selection is refused when its route is absent. These checks run before sending a model completion.
+
 ## Owned browser session
 
 [indus-browser-policy.ts](src/indus-browser-policy.ts) parses queued launcher metadata and owns one immutable account, workspace, root, origin, engine, mode and lease digest. The trusted launcher supplies a pinned tool inventory and binds actual native Agent objects. Its final guard attaches through `ctx.tools.guard()` and refuses unknown tools, foreign Agents and actions beyond the selected mode. Sensitive calls require a current one-use approval bound to exact JSON arguments and call identity. Approvals do not widen mode permissions. Children inherit equal or narrower permissions.
