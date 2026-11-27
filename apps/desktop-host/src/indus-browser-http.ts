@@ -9,7 +9,7 @@ const COMMAND_PATH = '/owned-runtime/v1/command'
 // One code unit may occupy six bytes after JSON escaping.
 const MAX_BODY_BYTES = 400 * 1024
 const SENSITIVE_HEADERS = ['host', 'origin', 'authorization', 'content-type', 'access-control-request-method',
-  'access-control-request-headers', 'access-control-request-private-network']
+  'access-control-request-headers']
 
 class CommandHttpFailure extends Error {
   constructor(readonly status: number, readonly code: string) { super('Owned runtime HTTP request refused') }
@@ -59,14 +59,12 @@ function parseBody(request: IncomingMessage): Promise<unknown> {
 function allowPreflight(request: IncomingMessage, response: ServerResponse): void {
   const names = request.headers['access-control-request-headers']
   const headers = typeof names === 'string' ? names.toLowerCase().split(',').map(name => name.trim()) : []
-  const privateNetwork = request.headers['access-control-request-private-network']
   if (request.headers['access-control-request-method'] !== 'POST'
-    || headers.length !== 2 || !headers.includes('authorization') || !headers.includes('content-type')
-    || (privateNetwork !== undefined && privateNetwork !== 'true')) throw new CommandHttpFailure(403, 'preflight_refused')
+    || headers.length !== 2 || !headers.includes('authorization') || !headers.includes('content-type'))
+    throw new CommandHttpFailure(403, 'preflight_refused')
   response.setHeader('Access-Control-Allow-Methods', 'POST')
   response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
   response.setHeader('Access-Control-Max-Age', '60')
-  if (privateNetwork === 'true') response.setHeader('Access-Control-Allow-Private-Network', 'true')
   send(response, 204)
 }
 
@@ -107,7 +105,7 @@ export async function listenOwnedBrowserCommands(launcher: OwnedBrowserLauncher)
       || SENSITIVE_HEADERS.some(name => (distinct[name]?.length ?? 0) > 1))
       throw new CommandHttpFailure(403, 'peer_refused')
     response.setHeader('Access-Control-Allow-Origin', applicationOrigin)
-    response.setHeader('Vary', 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network')
+    response.setHeader('Vary', 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers')
     if (request.url !== COMMAND_PATH) throw new CommandHttpFailure(404, 'not_found')
     if (request.method === 'OPTIONS') { allowPreflight(request, response); return }
     if (request.method !== 'POST') throw new CommandHttpFailure(405, 'method_refused')

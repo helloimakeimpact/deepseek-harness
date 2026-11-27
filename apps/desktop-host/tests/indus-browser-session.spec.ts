@@ -476,11 +476,11 @@ describe('owned native command carrier', () => {
       fetch(url, { method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify({ protocol: session.policy.protocol, ...body }) })
 
     const preflightHeaders = { Origin: f.policy.applicationOrigin, 'Access-Control-Request-Method': 'POST',
-      'Access-Control-Request-Headers': 'authorization,content-type', 'Access-Control-Request-Private-Network': 'true' }
+      'Access-Control-Request-Headers': 'authorization,content-type' }
     const preflight = await fetch(endpoint, { method: 'OPTIONS', headers: preflightHeaders })
     expect(preflight.status).toBe(204)
     expect(preflight.headers.get('access-control-allow-origin')).toBe(f.policy.applicationOrigin)
-    expect(preflight.headers.get('access-control-allow-private-network')).toBe('true')
+    expect(preflight.headers.get('access-control-allow-headers')).toBe('Authorization, Content-Type')
     const wrongOrigin = await fetch(endpoint, { method: 'OPTIONS', headers: { ...preflightHeaders, Origin: 'https://example.invalid' } })
     expect(wrongOrigin.status).toBe(403)
     expect(wrongOrigin.headers.has('access-control-allow-origin')).toBe(false)
