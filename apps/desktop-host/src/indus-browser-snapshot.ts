@@ -1,12 +1,28 @@
 /** Stage only locally selected workspace files for a private guest transfer. */
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import type { Writable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import type { OwnedBrowserFiles } from './indus-browser-files.ts'
 
 const MAX_PATHS = 2_048
 const MAX_SNAPSHOT_BYTES = 128 * 1024 * 1024
+
+/** A transfer that cannot be delivered to the guest. */
+export class OwnedBrowserSnapshotFailure extends Error {
+  /**
+   * @param code - native handling category for the failed transfer.
+   * @param message - diagnostic without workspace paths or data.
+   * @param options - underlying host error, when available.
+   */
+  constructor(readonly code: 'staging_changed' | 'transfer_consumed', message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'OwnedBrowserSnapshotFailure'
+  }
+}
 
 /** Digest and byte count of the captured regular file. */
 export interface OwnedBrowserSnapshotFile {
@@ -20,8 +36,60 @@ export interface OwnedBrowserSnapshot {
   readonly directory: string
   readonly files: readonly OwnedBrowserSnapshotFile[]
   readonly totalBytes: number
-  /** Remove the staging directory after transfer or cancellation. */
+  /**
+   * Send the snapshot once over a private native-to-guest stream and remove the host copy.
+   * The frame contains a four-byte big-endian manifest length, UTF-8 JSON manifest,
+   * ordered file bytes and the 32-byte SHA-256 digest of the manifest. The importer
+   * must verify all lengths, file hashes, the final digest and EOF before publishing files.
+   * The launcher must discard the guest on failure because it may hold partial input.
+   * @param destination - dedicated guest input stream whose lifecycle this transfer owns.
+   * @param signal - native cancellation for the transfer.
+   * @returns Host-side completion after the stream finishes and staging is removed.
+   */
+  transfer(destination: Writable, signal: AbortSignal): Promise<void>
+  /** Cancel and join an active transfer, then remove the staging directory. */
   close(): Promise<void>
+}
+
+async function verifiedContent(directory: string, file: OwnedBrowserSnapshotFile, signal: AbortSignal): Promise<Buffer> {
+  signal.throwIfAborted()
+  const handle = await open(join(directory, file.path), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    .catch((cause: unknown) => { throw new OwnedBrowserSnapshotFailure('staging_changed', 'Cannot open the staged workspace file', { cause }) })
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.nlink !== 1 || info.size !== file.bytes)
+      throw new OwnedBrowserSnapshotFailure('staging_changed', 'Staged workspace file metadata changed')
+    const buffer = Buffer.alloc(file.bytes + 1)
+    let offset = 0
+    while (offset < buffer.byteLength) {
+      signal.throwIfAborted()
+      const { bytesRead } = await handle.read(buffer, offset, buffer.byteLength - offset, offset)
+      if (bytesRead === 0) break
+      offset += bytesRead
+    }
+    signal.throwIfAborted()
+    const content = buffer.subarray(0, offset)
+    if (offset !== file.bytes || createHash('sha256').update(content).digest('hex') !== file.sha256)
+      throw new OwnedBrowserSnapshotFailure('staging_changed', 'Staged workspace file content changed')
+    return content
+  } finally {
+    await handle.close()
+  }
+}
+
+async function sendSnapshot(directory: string, files: readonly OwnedBrowserSnapshotFile[], totalBytes: number,
+  destination: Writable, signal: AbortSignal): Promise<void> {
+  const manifest = Buffer.from(JSON.stringify({ protocol: 'indus-orbit.workspace-snapshot.v1', files, totalBytes }))
+  const size = Buffer.alloc(4)
+  size.writeUInt32BE(manifest.byteLength)
+  await pipeline(async function* ({ signal: transferSignal }: { signal: AbortSignal } = { signal }) {
+    transferSignal.throwIfAborted()
+    yield size
+    yield manifest
+    for (const file of files) yield await verifiedContent(directory, file, transferSignal)
+    transferSignal.throwIfAborted()
+    yield createHash('sha256').update(manifest).digest()
+  }, destination, { signal })
 }
 
 function selectedPaths(paths: readonly string[]): string[] {
@@ -68,7 +136,7 @@ export async function stageOwnedBrowserSnapshot(workspace: Pick<OwnedBrowserFile
   const selected = selectedPaths(paths)
   const directory = await mkdtemp(join(tmpdir(), 'io-h-owned-workspace-'))
   let removal: Promise<void> | undefined
-  const close = (): Promise<void> => removal ??= rm(directory, { recursive: true, force: true })
+  const remove = (): Promise<void> => removal ??= rm(directory, { recursive: true, force: true })
   const files: OwnedBrowserSnapshotFile[] = []
   let totalBytes = 0
   try {
@@ -84,10 +152,36 @@ export async function stageOwnedBrowserSnapshot(workspace: Pick<OwnedBrowserFile
       files.push(Object.freeze({ path, bytes: content.byteLength, sha256: createHash('sha256').update(content).digest('hex') }))
     }
     signal.throwIfAborted()
-    return Object.freeze({ directory, files: Object.freeze(files), totalBytes, close })
   } catch (error) {
-    try { await close() }
+    try { await remove() }
     catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Workspace snapshot staging and cleanup failed') }
     throw error
   }
+
+  Object.freeze(files)
+  const lifetime = new AbortController()
+  let active: Promise<void> | undefined
+  let closing: Promise<void> | undefined
+  return Object.freeze({
+    directory, files, totalBytes,
+    async transfer(destination: Writable, transferSignal: AbortSignal): Promise<void> {
+      if (active !== undefined || closing !== undefined)
+        throw new OwnedBrowserSnapshotFailure('transfer_consumed', 'Workspace snapshot transfer is already consumed')
+      active = (async () => {
+        try {
+          await sendSnapshot(directory, files, totalBytes, destination, AbortSignal.any([signal, transferSignal, lifetime.signal]))
+        } catch (error) {
+          try { await remove() }
+          catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Workspace snapshot transfer and cleanup failed') }
+          throw error
+        }
+        await remove()
+      })()
+      return active
+    },
+    close(): Promise<void> {
+      lifetime.abort()
+      return closing ??= active === undefined ? remove() : active.then(remove, remove)
+    },
+  })
 }
