@@ -153,7 +153,7 @@ export class OwnedBrowserSession {
       const owner = new OwnedBrowserSession(ctx, options)
       createdOwner = owner
       owner.#install()
-      owner.#creating = ctx.agents.create({
+      owner.#creating = Promise.resolve().then(() => ctx.agents.create({
         sessionId: SessionId(owner.policy.sessionId), meta: { cwd: owner.policy.canonicalRoot },
         agentOptions: { provider: 'indus-orbit', model: options.model }, signal: owner.signal,
         setup(agentCtx, agent) {
@@ -166,6 +166,7 @@ export class OwnedBrowserSession {
             return decision
           })
           agentCtx.on('tools/pre-execute', async (input, next) => {
+            owner.#requireBindings()
             const digest = owner.#authority.approvalDigest(input)
             if (digest !== undefined) {
               const signal = AbortSignal.any([owner.signal, input.signal])
@@ -180,9 +181,9 @@ export class OwnedBrowserSession {
           })
           return { commit() { owner.requireModel(agent, 'indus-orbit', options.model) } }
         },
-      })
+      }))
       owner.#handle = await owner.#creating
-      owner.#authority.requireAgent(owner.#handle.agent)
+      owner.requireModel(owner.#handle.agent, 'indus-orbit', options.model)
       owner.#state = 'live'
       return owner
     } catch (error) {
@@ -196,12 +197,15 @@ export class OwnedBrowserSession {
   }
 
   #install(): void {
-    this.#requireEnvironment()
-    this.#requireLease()
+    this.#requireBindings()
     if (!/^[A-Za-z0-9][A-Za-z0-9/_.:-]{0,199}$/u.test(this.options.model))
       throw new BrowserPolicyFailure('invalid_policy', 'Invalid owned model selection')
     this.ctx.effect(function* (this: OwnedBrowserSession) {
-      const guard = this.ctx.tools.guard(this.#authority.guard)
+      const guard = this.ctx.tools.guard((input) => {
+        try { this.#requireBindings() }
+        catch (_unavailable) { return 'The owned browser session is unavailable.' }
+        return this.#authority.guard(input)
+      })
       this.#release.push(guard)
       yield guard
       this.#release.push(this.ctx.llm.registerAdapter(['indus-orbit'], new OwnedModelAdapter(this, this.ctx, this.options.lease)))
@@ -218,8 +222,7 @@ export class OwnedBrowserSession {
       this.options.lease.signal.removeEventListener('abort', leaseEnded)
       this.options.environment.signal.removeEventListener('abort', environmentEnded)
     })
-    this.#requireEnvironment()
-    this.#requireLease()
+    this.#requireBindings()
   }
 
   /** Immutable native binding; mode changes require a new session. */
@@ -227,16 +230,17 @@ export class OwnedBrowserSession {
   /** Session cancellation, revoked before asynchronous cleanup starts. */
   get signal(): AbortSignal { return this.#authority.signal }
 
-  #requireEnvironment(): void {
+  #requireBindings(): void {
     const environment = this.options.environment
-    if (environment.signal.aborted || environment.canonicalRoot !== this.policy.canonicalRoot || environment.mode !== this.policy.mode)
+    if (environment.signal.aborted || environment.canonicalRoot !== this.policy.canonicalRoot || environment.mode !== this.policy.mode) {
+      void this.close('owner_disposed')
       throw new BrowserPolicyFailure('invalid_policy', 'The execution environment does not match the approved workspace and mode')
-  }
-
-  #requireLease(): void {
+    }
     if (this.options.lease.signal.aborted || this.options.lease.userId !== this.policy.userId
-      || this.options.lease.workspaceId !== this.policy.workspaceId)
+      || this.options.lease.workspaceId !== this.policy.workspaceId) {
+      void this.close('model_lease_ended')
       throw new BrowserPolicyFailure('invalid_policy', 'The native model lease does not match the owned account and workspace')
+    }
   }
 
   /** Final native model authority; transport pinning remains the model lease provider's obligation.
@@ -246,13 +250,10 @@ export class OwnedBrowserSession {
    */
   requireModel(agent: Agent | undefined, provider: string, model: string): void {
     this.#authority.requireAgent(agent)
-    try {
-      this.#requireLease()
-      if (provider !== 'indus-orbit' || model !== this.options.model)
-        throw new BrowserPolicyFailure('invalid_policy', 'The owned model selection cannot change')
-    } catch (error) {
+    this.#requireBindings()
+    if (provider !== 'indus-orbit' || model !== this.options.model) {
       void this.close('model_lease_ended')
-      throw error
+      throw new BrowserPolicyFailure('invalid_policy', 'The owned model selection cannot change')
     }
   }
 
@@ -261,7 +262,7 @@ export class OwnedBrowserSession {
    */
   handoffBinding() {
     this.#authority.requireAgent(this.#agent)
-    this.#requireLease()
+    this.#requireBindings()
     const expiresInMs = this.#authority.remainingLifetimeMs()
     const { lifetimeMs: _lifetime, ...binding } = this.policy
     return Object.freeze({ ...binding, policyDigest: this.#authority.policyDigest, expiresInMs })
@@ -282,6 +283,7 @@ export class OwnedBrowserSession {
    */
   prompt(id: string, text: string): { readonly id: string; readonly duplicate: boolean } {
     const agent = this.#authority.requireAgent(this.#agent)
+    this.#requireBindings()
     if (this.#state !== 'live' || !/^[A-Za-z0-9_-]{1,128}$/u.test(id) || text.length === 0 || Buffer.byteLength(text) > 64 * 1024)
       throw new BrowserPolicyFailure('invalid_arguments', 'Invalid owned prompt')
     const digest = createHash('sha256').update(text).digest('hex')
@@ -297,7 +299,10 @@ export class OwnedBrowserSession {
   }
 
   /** Authenticated transport heartbeat; it never renews the original lease. */
-  heartbeat(): void { this.#authority.heartbeat() }
+  heartbeat(): void {
+    this.#requireBindings()
+    this.#authority.heartbeat()
+  }
 
   /** Cancel current activity and discard its inbox while retaining the session for continuation. */
   cancel(): void {

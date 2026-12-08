@@ -60,8 +60,9 @@ const EFFECTS: Readonly<Record<BrowserExecutionMode, readonly BrowserToolEffect[
   observe: Object.freeze(['read'] as const),
   plan: Object.freeze(['read', 'plan'] as const),
   build: Object.freeze(['read', 'plan', 'write'] as const),
-  run: Object.freeze(['read', 'plan', 'write', 'shell', 'network'] as const),
+  run: Object.freeze(['read', 'plan', 'write', 'shell'] as const),
 })
+const TOOL_EFFECTS: readonly BrowserToolEffect[] = [...EFFECTS.run, 'network']
 
 function canonical(value: unknown, depth = 0): string {
   if (depth > 20) throw new BrowserPolicyFailure('invalid_arguments', 'Invalid tool arguments')
@@ -152,7 +153,7 @@ export class OwnedBrowserPolicy {
     if (rules.length > 128) throw new BrowserPolicyFailure('invalid_inventory', 'Too many browser tools')
     for (const rule of rules) {
       if (!/^[A-Za-z][A-Za-z0-9_.-]{0,79}$/u.test(rule.name) || this.#rules.has(rule.name)
-        || !EFFECTS.run.includes(rule.effect)) throw new BrowserPolicyFailure('invalid_inventory', 'Invalid browser tool inventory')
+        || !TOOL_EFFECTS.includes(rule.effect)) throw new BrowserPolicyFailure('invalid_inventory', 'Invalid browser tool inventory')
       this.#rules.set(rule.name, rule.effect)
     }
     this.#monotonic = clocks.monotonicNow ?? (() => performance.now())

@@ -302,6 +302,42 @@ describe('owned browser native Agent lifecycle', () => {
     expect(f.lease.close).toHaveBeenCalledOnce()
   })
 
+  it('denies a native action if the environment binding changes while approval is open', async () => {
+    const f = await runtime([toolCallResponse('write', 'write_file', {})], 'build')
+    const execute = vi.fn(() => Promise.resolve([{ type: 'text' as const, text: 'wrote' }]))
+    f.ctx.tools.register(defineContentToolFixture({ name: 'write_file', description: 'write', parameters: {}, execute }))
+    const { session, agent } = await f.create({ approve: () => {
+      f.environment.canonicalRoot = join(f.root, 'different')
+      return Promise.resolve(true)
+    } })
+    session.prompt('write', 'write')
+    await agent.whenIdle()
+    expect(execute).not.toHaveBeenCalled()
+    expect(await session.close('revoke')).toMatchObject({ reason: 'owner_disposed', teardown: 'stopped' })
+  })
+
+  it('starts guest teardown on startup revocation and waits for the factory before closing the broker', async () => {
+    const f = await runtime()
+    const factoryStarted = Promise.withResolvers<undefined>()
+    const releaseFactory = Promise.withResolvers<undefined>()
+    onTestFinished(() => { releaseFactory.resolve(undefined) })
+    const originalCreate = f.ctx.agents.create.bind(f.ctx.agents)
+    vi.spyOn(f.ctx.agents, 'create').mockImplementation(async (options) => {
+      f.environmentLifetime.abort()
+      factoryStarted.resolve(undefined)
+      await releaseFactory.promise
+      return originalCreate(options)
+    })
+    const creating = expect(f.create()).rejects.toMatchObject({ code: 'session_ended' })
+    await factoryStarted.promise
+    expect(f.environment.close).toHaveBeenCalledOnce()
+    expect(f.lease.close).not.toHaveBeenCalled()
+    releaseFactory.resolve(undefined)
+    await creating
+    expect(f.lease.close).toHaveBeenCalledOnce()
+    expect(f.ctx.agents.list()).toEqual([])
+  })
+
   it('reports failed teardown when the execution environment cannot confirm cleanup', async () => {
     const f = await runtime()
     f.environment.close.mockRejectedValue(new Error('synthetic guest cleanup failure'))

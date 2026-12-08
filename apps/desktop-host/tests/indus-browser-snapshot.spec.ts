@@ -1,10 +1,11 @@
-/** Verifies the native sender using real staging files and Node writable streams. */
+/** Verifies snapshot transfer using real staging files and private byte streams. */
 import { createHash } from 'node:crypto'
-import { readFile, symlink, unlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Writable } from 'node:stream'
-import { expect, it, onTestFinished } from 'vitest'
-import { stageOwnedBrowserSnapshot } from '../src/indus-browser-snapshot.ts'
+import { PassThrough, Readable, Writable } from 'node:stream'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { importOwnedBrowserSnapshot, stageOwnedBrowserSnapshot } from '../src/indus-browser-snapshot.ts'
 
 const neverAborted = new AbortController().signal
 
@@ -30,6 +31,26 @@ function collect() {
   const stream = new Writable({ write(data: Buffer, _encoding, done) { chunks.push(Buffer.from(data)); done() } })
   return { stream, data: () => Buffer.concat(chunks) }
 }
+
+async function guestParent() {
+  const directory = await mkdtemp(join(tmpdir(), 'io-h-guest-snapshot-test-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  return directory
+}
+
+function frameWithManifest(value: unknown) {
+  const manifest = Buffer.from(JSON.stringify(value))
+  const length = Buffer.alloc(4)
+  length.writeUInt32BE(manifest.length)
+  const digest = createHash('sha256').update(manifest).digest()
+  return { frame: Buffer.concat([length, manifest, digest]), manifestSha256: digest.toString('hex') }
+}
+
+function workspaceFile(path: string) {
+  return { path, bytes: 0, sha256: createHash('sha256').digest('hex') }
+}
+
+const protocol = 'indus-orbit.workspace-snapshot.v1'
 
 it('sends only the ordered manifest and approved bytes, then removes the staging directory', async () => {
   const snapshot = await fixture()
@@ -81,11 +102,11 @@ it('omits the completion digest if a final empty file fails validation', async (
 
 it('joins cancellation during backpressure before close completes and refuses a concurrent transfer', async () => {
   const snapshot = await fixture()
-  const writing = Promise.withResolvers<void>()
+  const writing = Promise.withResolvers<undefined>()
   let stopped = false
   const stalled = new Writable({
     highWaterMark: 1,
-    write() { writing.resolve() },
+    write() { writing.resolve(undefined) },
     destroy(error, done) { stopped = true; done(error) },
   })
   const sending = expect(snapshot.transfer(stalled, neverAborted)).rejects.toMatchObject({ name: 'AbortError' })
@@ -115,4 +136,136 @@ it('cleans up when the destination fails or staging lifetime was cancelled befor
   await expect(cancelled.transfer(received.stream, neverAborted)).rejects.toMatchObject({ name: 'AbortError' })
   expect(received.data()).toHaveLength(0)
   await expect(readFile(join(cancelled.directory, 'b'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('imports the exact approved files and manifest identity from the private stream', async () => {
+  const snapshot = await fixture()
+  const parent = await guestParent()
+  const channel = new PassThrough({ highWaterMark: 1 })
+  await writeFile(join(snapshot.directory, 'unapproved'), 'nonselected data')
+  const [imported] = await Promise.all([
+    importOwnedBrowserSnapshot(channel, parent, snapshot.manifestSha256, neverAborted),
+    snapshot.transfer(channel, neverAborted),
+  ])
+  expect(imported.manifestSha256).toBe(snapshot.manifestSha256)
+  expect(imported.files).toEqual(snapshot.files)
+  expect(imported.totalBytes).toBe(snapshot.totalBytes)
+  expect(await readdir(imported.directory)).toEqual(['a', 'b'])
+  expect(await readdir(join(imported.directory, 'a'))).toEqual(['empty', 'input'])
+  expect(await readFile(join(imported.directory, 'a/input'))).toEqual(Buffer.from([0, 42, 255]))
+  expect(await readFile(join(imported.directory, 'a/empty'))).toHaveLength(0)
+  expect((await stat(imported.directory)).mode & 0o777).toBe(0o700)
+  expect((await stat(join(imported.directory, 'b'))).mode & 0o777).toBe(0o600)
+  const closing = imported.close()
+  expect(imported.close()).toBe(closing)
+  await closing
+  expect(await readdir(parent)).toEqual([])
+})
+
+it.each([
+  '../outside', '/absolute', 'folder\\outside', 'folder//double', 'folder/./entry', 'folder/\ud800',
+  'folder/.DS_Store', '__MACOSX/source', 'folder/._source', `${'a/'.repeat(32)}input`,
+])('rejects %j before accessing a selected path or preparing a guest file', async (path) => {
+  const read = vi.fn(async () => Buffer.alloc(0))
+  await expect(stageOwnedBrowserSnapshot({ read }, [path], 128, neverAborted)).rejects.toThrow()
+  expect(read).not.toHaveBeenCalled()
+
+  const parent = await guestParent()
+  const { frame, manifestSha256 } = frameWithManifest({ protocol, files: [workspaceFile(path)], totalBytes: 0 })
+  const source = Readable.from([frame])
+  await expect(importOwnedBrowserSnapshot(source, parent, manifestSha256, neverAborted)).rejects.toMatchObject({ code: 'invalid_snapshot' })
+  expect(await readdir(parent)).toEqual([])
+})
+
+it.each([
+  ['duplicate path', [workspaceFile('input'), workspaceFile('input')]],
+  ['overlapping path', [workspaceFile('a'), workspaceFile('a/input')]],
+  ['case-folded directory', [workspaceFile('D/a'), workspaceFile('d/b')]],
+  ['normalization collision', [workspaceFile('e\u0301/a'), workspaceFile('\u00e9/b')]],
+  ['out-of-order entries', [workspaceFile('b'), workspaceFile('a')]],
+  ['unexpected file metadata', [{ ...workspaceFile('a'), executable: true }]],
+  ['oversized file', [{ ...workspaceFile('a'), bytes: 128 * 1024 * 1024 + 1 }]],
+  ['invalid file digest', [{ ...workspaceFile('a'), sha256: 'wrong' }]],
+  ['too many directories', Array.from({ length: 1_024 }, (_, index) => workspaceFile(`${index}/${'a/'.repeat(8)}input`))
+    .toSorted((left, right) => left.path < right.path ? -1 : 1)],
+])('rejects a validly hashed manifest with %s', async (_case, files) => {
+  const parent = await guestParent()
+  const { frame, manifestSha256 } = frameWithManifest({ protocol, files, totalBytes: files.reduce((sum, file) => sum + file.bytes, 0) })
+  const source = Readable.from([frame])
+  await expect(importOwnedBrowserSnapshot(source, parent, manifestSha256, neverAborted)).rejects.toMatchObject({ code: 'invalid_snapshot' })
+  expect(await readdir(parent)).toEqual([])
+})
+
+it.each([
+  ['wrong protocol', { protocol: 'unknown' }], ['incorrect total', { totalBytes: 1 }], ['unknown key', { extra: true }],
+])('rejects %s without importing files', async (_problem, changes) => {
+  const parent = await guestParent()
+  const { frame, manifestSha256 } = frameWithManifest({ protocol, files: [workspaceFile('a')], totalBytes: 0, ...changes })
+  await expect(importOwnedBrowserSnapshot(Readable.from([frame]), parent, manifestSha256, neverAborted))
+    .rejects.toMatchObject({ code: 'invalid_snapshot' })
+  expect(await readdir(parent)).toEqual([])
+})
+
+it('denies an oversized manifest header before reading its payload', async () => {
+  const parent = await guestParent()
+  const source = new PassThrough()
+  const { manifestSha256 } = frameWithManifest({ protocol, files: [], totalBytes: 0 })
+  source.write(Buffer.from([255, 255, 255, 255]))
+  await expect(importOwnedBrowserSnapshot(source, parent, manifestSha256, neverAborted)).rejects.toMatchObject({ code: 'invalid_snapshot' })
+  expect(source.destroyed).toBe(true)
+  expect(await readdir(parent)).toEqual([])
+})
+
+it('rejects a complete valid frame for a different snapshot than the launcher authorized', async () => {
+  const parent = await guestParent()
+  const { manifestSha256 } = frameWithManifest({ protocol, files: [workspaceFile('approved')], totalBytes: 0 })
+  const { frame } = frameWithManifest({ protocol, files: [workspaceFile('different')], totalBytes: 0 })
+  await expect(importOwnedBrowserSnapshot(Readable.from([frame]), parent, manifestSha256, neverAborted))
+    .rejects.toMatchObject({ code: 'invalid_snapshot' })
+  expect(await readdir(parent)).toEqual([])
+})
+
+it.each([
+  'truncated content', 'wrong file digest', 'missing final digest', 'wrong final digest', 'trailing data',
+])('rejects %s across fragmented reads and removes partial files', async (problem) => {
+  const parent = await guestParent()
+  const snapshot = await fixture()
+  const sent = collect()
+  await snapshot.transfer(sent.stream, neverAborted)
+  let frame = sent.data()
+  const contentStart = 4 + frame.readUInt32BE()
+  switch (problem) {
+    case 'truncated content': frame = frame.subarray(0, contentStart + 1); break
+    case 'wrong file digest': frame[contentStart] = 255; break
+    case 'missing final digest': frame = frame.subarray(0, -32); break
+    case 'wrong final digest': frame[frame.length - 1] = frame.readUInt8(frame.length - 1) ^ 255; break
+    case 'trailing data': frame = Buffer.concat([frame, Buffer.from([0])]); break
+  }
+  const source = Readable.from(Array.from(frame, byte => Buffer.from([byte])))
+  await expect(importOwnedBrowserSnapshot(source, parent, snapshot.manifestSha256, neverAborted))
+    .rejects.toMatchObject({ code: 'invalid_snapshot' })
+  expect(await readdir(parent)).toEqual([])
+})
+
+it('withholds the completed files until EOF and removes them if the owner cancels first', async () => {
+  const parent = await guestParent()
+  const snapshot = await fixture()
+  const sent = collect()
+  await snapshot.transfer(sent.stream, neverAborted)
+  const source = new PassThrough()
+  const cancellation = new AbortController()
+  const completed = vi.fn()
+  const importing = importOwnedBrowserSnapshot(source, parent, snapshot.manifestSha256, cancellation.signal).then(completed)
+  const failed = expect(importing).rejects.toMatchObject({ name: 'AbortError' })
+  source.write(sent.data())
+  await vi.waitFor(async () => {
+    const [directory] = await readdir(parent)
+    expect(directory).toBeDefined()
+    expect(await readFile(join(parent, directory!, 'b'), 'utf8')).toBe('approved')
+  })
+  expect(completed).not.toHaveBeenCalled()
+  cancellation.abort()
+  await failed
+  expect(source.destroyed).toBe(true)
+  expect(await readdir(parent)).toEqual([])
 })

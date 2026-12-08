@@ -119,6 +119,17 @@ describe('owned I/O H final tool authority', () => {
     expect(() =>{  policy.approveOnce({ ...original, arguments: { value: undefined } }) }).toThrow()
   })
 
+  it('rejects network approval and dispatch even for a pinned Run tool and a permissive hook', async () => {
+    const { ctx, agent, policy } = await engine('run', [])
+    const execute = vi.fn(() => Promise.resolve([{ type: 'text' as const, text: 'synthetic network result' }]))
+    ctx.tools.register(defineContentToolFixture({ name: 'fetch_url', description: 'synthetic network tool', parameters: {}, execute }))
+    ctx.on('tools/pre-execute', () => Promise.resolve({ kind: 'allow' }))
+    const call = invocation(agent, 'fetch_url')
+    expect(() => policy.approveOnce(call)).toThrow()
+    expect((await executeToolFixture(ctx, { ...call, agent, callId: ToolCallId(call.callId) })).isError).toBe(true)
+    expect(execute).not.toHaveBeenCalled()
+  })
+
   it('heartbeats never extend the lease; sleep, clock rollback and disconnect close authority', () => {
     let mono = 0, wall = 1000
     const clock = { monotonicNow: () => mono, wallNow: () => wall }
