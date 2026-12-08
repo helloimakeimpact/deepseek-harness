@@ -8,6 +8,7 @@ import type { BrowserSessionEndReason } from './indus-browser-session.ts'
 const COMMAND_PATH = '/owned-runtime/v1/command'
 // One code unit may occupy six bytes after JSON escaping.
 const MAX_BODY_BYTES = 400 * 1024
+const TERMINAL_STATUS_GRACE_MS = 30_000
 const SENSITIVE_HEADERS = ['host', 'origin', 'authorization', 'content-type', 'access-control-request-method',
   'access-control-request-headers']
 
@@ -83,6 +84,7 @@ export async function listenOwnedBrowserCommands(launcher: OwnedBrowserLauncher)
   const { applicationOrigin } = launcher.capability()
   let host = ''
   let closing: Promise<void> | undefined
+  let retiring: ReturnType<typeof setTimeout> | undefined
   const server = createServer({ maxHeaderSize: 8192, headersTimeout: 5_000, requestTimeout: 5_000,
     connectionsCheckingInterval: 1_000, keepAliveTimeout: 1_000 }, (request, response) => {
     request.on('error', () => undefined)
@@ -119,6 +121,8 @@ export async function listenOwnedBrowserCommands(launcher: OwnedBrowserLauncher)
 
   function close(reason: BrowserSessionEndReason): Promise<void> {
     return closing ??= (async () => {
+      launcher.signal.removeEventListener('abort', retireAfterRevocation)
+      clearTimeout(retiring)
       const session = launcher.close(reason)
       const listener = new Promise<void>((resolve, reject) => {
         server.close(error => error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING' ? reject(error) : resolve())
@@ -128,6 +132,15 @@ export async function listenOwnedBrowserCommands(launcher: OwnedBrowserLauncher)
       if (network.status === 'rejected' || owned.status === 'rejected' || owned.value.teardown !== 'stopped')
         throw new Error('Owned runtime cleanup could not be confirmed')
     })()
+  }
+
+  function retireAfterRevocation(): void {
+    // Preserve a brief authenticated window to read the terminal teardown result.
+    void launcher.close('owner_disposed').finally(() => {
+      if (closing === undefined)
+        retiring = setTimeout(() => { void close('owner_disposed').catch(error => console.error(error)) },
+          TERMINAL_STATUS_GRACE_MS).unref()
+    }).catch(error => console.error(error))
   }
 
   server.maxConnections = 16
@@ -142,6 +155,8 @@ export async function listenOwnedBrowserCommands(launcher: OwnedBrowserLauncher)
     const address = server.address()
     if (address === null || typeof address === 'string') throw new Error('Owned runtime address is unavailable')
     host = `127.0.0.1:${address.port}`
+    launcher.signal.throwIfAborted()
+    launcher.signal.addEventListener('abort', retireAfterRevocation, { once: true })
   } catch (error) {
     try { await close('startup_failed') }
     catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Owned runtime listener startup and cleanup failed') }

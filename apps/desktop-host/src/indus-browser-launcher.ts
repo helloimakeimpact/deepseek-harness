@@ -58,6 +58,9 @@ export class OwnedBrowserLauncher {
    */
   constructor(private readonly session: OwnedBrowserSession) {}
 
+  /** Revoked immediately when the associated native session ends. */
+  get signal(): AbortSignal { return this.session.signal }
+
   /** Issue only to the verified browser of this approved session; never persist.
    * @returns detached immutable transport capability.
    */

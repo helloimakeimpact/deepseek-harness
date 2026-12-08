@@ -531,6 +531,32 @@ describe('owned browser narrow authenticated launcher', () => {
 })
 
 describe('owned native command carrier', () => {
+  it('retires the listener after native logout without a browser disconnect', async () => {
+    const f = await runtime()
+    const { session } = await f.create()
+    const launcher = new OwnedBrowserLauncher(session)
+    const carrier = await listenOwnedBrowserCommands(launcher)
+    onTestFinished(() => carrier.close('owner_disposed'))
+    const endpoint = new URL('/owned-runtime/v1/command', carrier.origin)
+    const launcherCapability = launcher.capability()
+    const send = () => fetch(endpoint, { method: 'POST', headers: {
+      Origin: f.policy.applicationOrigin, Authorization: launcherCapability.authorization,
+      'Content-Type': 'application/json',
+    }, body: JSON.stringify({ protocol, type: 'status' }) })
+    expect((await send()).status).toBe(200)
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      expect(await session.close('logout')).toMatchObject({ teardown: 'stopped', reason: 'logout' })
+      await vi.advanceTimersByTimeAsync(30_000)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    await expect(send()).rejects.toThrow()
+    expect(f.lease.close).toHaveBeenCalledOnce()
+  })
+
   it('serves the exact approved origin, admits a stable prompt once and reports native teardown', async () => {
     const f = await runtime()
     const { session, agent } = await f.create()
