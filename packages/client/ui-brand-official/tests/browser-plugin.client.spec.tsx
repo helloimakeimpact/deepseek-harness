@@ -117,14 +117,16 @@ describe('official browser-brand plugin', () => {
     expect(name.getByText('Indus Orbit')).toBeTruthy()
     expect(name.container.querySelector('[title]')?.getAttribute('title')).toBe('The General Intelligence Foundation of India')
     name.unmount()
-    const mark = render(<IndusBrandMark size={34} className="host-placement" />)
+    const mark = render(<IndusBrandMark size={34} />)
     const image = mark.container.querySelector('img')
     expect(image?.getAttribute('src')).toContain('io-harness-mark.png')
     expect(image?.getAttribute('width')).toBe('34')
     expect(image?.getAttribute('alt')).toBe('')
-    expect(image?.classList.contains('host-placement')).toBe(true)
+    expect(image?.getAttribute('height')).toBe('34')
+    expect(image?.getAttribute('aria-hidden')).toBe('true')
     mark.rerender(<IndusBrandMark size={24} />)
     expect(image?.getAttribute('width')).toBe('24')
+    expect(image?.getAttribute('height')).toBe('24')
   })
 
   it('registers the whale as a self-contained frame layer without replacing the hero mark', async () => {
