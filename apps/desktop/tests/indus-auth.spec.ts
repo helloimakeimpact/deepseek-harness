@@ -137,6 +137,16 @@ describe('Indus Orbit native identity', () => {
     expect(f.auth.identity).toBeUndefined()
     f.auth.dispose()
   })
+  it('accepts a case-insensitive OAuth bearer token type', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ ...token, token_type: 'Bearer' }))
+      .mockResolvedValueOnce(Response.json({ sub: userId, email: 'member@example.test', email_verified: true }))
+    const f = fixture(fetcher)
+    f.store.read.mockResolvedValue('old-refresh')
+    await f.auth.restore()
+    expect(f.auth.state).toBe('signed-in')
+    expect(f.store.write).toHaveBeenCalledWith('rotated-refresh')
+  })
   it('refuses unverified users and malformed tokens', async () => {
     for (const response of [
       { ...token, expires_in: NaN },

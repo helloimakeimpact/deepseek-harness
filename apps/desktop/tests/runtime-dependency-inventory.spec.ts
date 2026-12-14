@@ -30,6 +30,7 @@ function installed(root: string, location: string, name: string, version: string
 
 it.each([
   ['zod', '4.4.3'], ['zod', '4.6.6-beta.1'], ['undici', '8.11.2'],
+  ['undici', '6.29.0'], ['undici', '7.30.1'], ['undici', '8.12.4-beta.1'],
   ['@modelcontextprotocol/client', '2.2.0'], ['@hono/node-server', '1.19.17'],
   ['fflate', 'invalid'],
 ])('refuses a reviewed affected installed dependency: %s@%s', (name, version) => {
@@ -41,14 +42,14 @@ it('records scoped, aliased and deep bundled node_modules copies with actual man
   installed(root, 'node_modules/zod-alias', 'zod', '4.6.6')
   installed(root, 'node_modules/@modelcontextprotocol/client', '@modelcontextprotocol/client', '2.3.0')
   installed(root, 'node_modules/outer', 'outer', '1.0.0')
-  installed(root, 'node_modules/outer/node_modules/undici', 'undici', '8.12.2')
+  installed(root, 'node_modules/outer/node_modules/undici', 'undici', '8.12.4')
   installed(root, 'node_modules/outer/vendor/node_modules/qs', 'qs', '6.16.1')
   installed(root, 'node_modules/outer/tests/fixture', 'zod', '4.4.3')
   const entries = inventoryDesktopDependencies(root)
   expect(entries.map(({ name, version, path }) => ({ name, version, path }))).toEqual([
     { name: '@modelcontextprotocol/client', version: '2.3.0', path: 'node_modules/@modelcontextprotocol/client' },
     { name: 'outer', version: '1.0.0', path: 'node_modules/outer' },
-    { name: 'undici', version: '8.12.2', path: 'node_modules/outer/node_modules/undici' },
+    { name: 'undici', version: '8.12.4', path: 'node_modules/outer/node_modules/undici' },
     { name: 'qs', version: '6.16.1', path: 'node_modules/outer/vendor/node_modules/qs' },
     { name: 'zod', version: '4.6.6', path: 'node_modules/zod-alias' },
   ])

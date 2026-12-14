@@ -3,32 +3,35 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-brand-official/README.md
 /:
-  en: 9ab1c0c1526ad635
-  zh: d870469a56f9ec2d
+  en: a46a90b8cedd5c45
+  zh: 9b4f0d5fd9ffa945
 /deepseek-ai-dsh-client-ui-brand-official:
   en: 7cee1be833cea807
   zh: 9953e1b38cb23d34
 /deepseek-ai-dsh-client-ui-brand-official/summary:
-  en: 9111f625c1f76990
-  zh: 5eebd358d190ad3d
+  en: a1557e322d628284
+  zh: 15c2a29714b8443b
 /deepseek-ai-dsh-client-ui-brand-official/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-client-ui-brand-official/use-this-package:
-  en: 6893de7a5b750f08
-  zh: 1d6dda0d260885d9
+  en: 8144a213ca978516
+  zh: 43dfefbd708d87bf
 /deepseek-ai-dsh-client-ui-brand-official/use-this-package/choosing-the-profile:
-  en: 65a662a811f0ea85
-  zh: 62812b770b7e8cd1
+  en: eb664150b31fd78a
+  zh: b3ca769ac1c49f7b
+/deepseek-ai-dsh-client-ui-brand-official/use-this-package/home-feedback:
+  en: f79f52c71a3d1491
+  zh: bda67c8b4050316a
 /deepseek-ai-dsh-client-ui-brand-official/use-this-package/replacing-the-brand:
-  en: fe43a66979fcd3da
-  zh: 250ee57158c8a92c
+  en: 23193b8e4f092b82
+  zh: 2ed61d9d3ae9d2b3
 /deepseek-ai-dsh-client-ui-brand-official/understand-the-implementation:
-  en: 45478cf5da7fd173
-  zh: 22fcffe156f077bc
+  en: f608a7791293d347
+  zh: 6c346d5f427fe341
 /deepseek-ai-dsh-client-ui-brand-official/further-exploration:
-  en: c9ae240d8e831cc0
-  zh: a7c9170bae79824f
+  en: 268cb9edf0c7d2f0
+  zh: 9b75285a61b44008
 /deepseek-ai-dsh-client-ui-brand-official/model-experience:
   en: 618008c7641070e7
   zh: 7233febb4d92ccfb
@@ -36,8 +39,8 @@
   en: ca75c51c89c2c9b0
   zh: f57cc48a1b5cbfa9
 /deepseek-ai-dsh-client-ui-brand-official/known-limitations-and-deferred-work:
-  en: 977662236c609c46
-  zh: 020f5fc30a571d07
+  en: b8f0ff2ff02bc0be
+  zh: 8f52f9dee0225fad
 /deepseek-ai-dsh-client-ui-brand-official/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

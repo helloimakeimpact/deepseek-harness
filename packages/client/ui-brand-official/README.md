@@ -1,5 +1,5 @@
 ---
-description: "Build-selected DeepSeek Harness and Indus Orbit brand occupants; for maintainers choosing client identity and checking slot lifetimes."
+description: "Official sidebar branding and the default click-triggered pixel whale on the home page."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This fork gives an `indus-orbit` client build the `[H]` mark with the existing pixel I/O signature in its upper right in the sidebar and conversation hero, with a dominant H wordmark, its Harness expansion and the Indus Orbit Foundation identity. The `official` profile retains DeepSeek Harness branding; unselected profiles retain shell fallbacks. This package has no runtime state and does not affect model requests.
+This package supplies a click-triggered pixel whale on the blank home for local and official profiles and gives an `official` client build the DeepSeek Harness sidebar artwork. The shipped Web and Desktop compositions load it by default. The `indus-orbit` profile supplies the I/O Harness sidebar and hero mark; other profiles retain their existing branding. The official hero mark stays on its animated fish fallback. The background owns only temporary canvas resources and adds no model requests.
 
 ## Table of Contents
 
@@ -25,15 +25,23 @@ This fork gives an `indus-orbit` client build the `[H]` mark with the existing p
 <a id="use-this-package"></a>
 ## Use this package
 
-The shipped Web bundle mounts this plugin. The named `DSH_BUILD_CLIENT_PROFILE=indus-orbit` build profile owns the I/O Harness title and public identity; `official` retains the upstream identity. The [Indus Orbit preview reference](../../../docs/indus-orbit-terminal-preview.md) defines the fork's distribution limits.
+The shipped Web and Desktop compositions already mount this plugin. Home feedback needs no extra installation or enablement; an `official` client build also registers the DeepSeek sidebar artwork.
 
 ### Choosing the profile
 
-`DSH_CLIENT_BUILD_PROFILE` selects the occupants. `indus-orbit` fills the sidebar mark/name and hero mark together. Its code-rendered `[H]` raster master with the owned I/O signature stays static, and the conversation locale owns the approved English line in both interface languages. `official` fills only the upstream sidebar; other values register no occupants. The plugin validates in every profile.
+`DSH_CLIENT_BUILD_PROFILE` selects which brand renders. `indus-orbit` fills the sidebar mark and name and the hero mark together; An `official` build shows the official sidebar mark and name; other values leave the shell fallbacks — the fish mark and the local-build label — in place. The official conversation hero shows the animated hero fish from `dsh-client-ui-conversation`, because that fallback is already the official mark. The plugin still loads and validates in both cases; brand artwork registration is profile-gated; the home background is shared by local and official profiles; `indus-orbit` leaves it clear.
+
+### Home feedback
+
+The default home stays clear until a primary click on empty space plays one light-gray whale breach. Successive completed clicks alternate between dots and code lettering, starting with dots. Both use the same large animated silhouette. The animation lasts 5.7 seconds, then clears. Repeated clicks leave the current playback uninterrupted. The whale's frame layer classifies clicks: blank space inside its frame triggers playback, including margins beside the input card, while input fields, controls, the input card, portaled overlays, and a click that ends a text selection never do. The canvas takes neither focus nor pointer events; the frame receives the clicks. On narrow homes the whale keeps a larger scale and is cropped at the canvas edges, without adding horizontal scrolling. Reduced-motion preference disables it, and leaving the blank home releases its animation and observers.
+
+The whale uses very faint neutral theme ink, appearing as a subtle background texture; code lettering has more contrast than the dots. Water splashes retain fine particles with stronger ink, especially on the left during landing. A packaged frame atlas supplies the motion; the browser loads it once through the plugin asset route on the first eligible click. Code fills use dense 7px lettering drawn only from authored code slogans, and the moving silhouette clips text as it enters or leaves the water. Decode or pixel-read failures stop the decoration, leave home usable, and log a reload action.
+
+The artwork values are fixed and the row takes no configuration. This is built-in presentation, without a separately installed bundle or Plugins-page toggle.
 
 ### Replacing the brand
 
-Another identity can leave this package out and mount a replacement occupant package. Neither this fork nor a replacement needs to rewrite the generic sidebar, execution controls or session state. Build-time brand selection does not connect Messaging accounts or enable providers.
+A deployment with its own identity leaves this package out and composes another package that occupies the sidebar slots and the `conversation.hero.frame` layer — and the hero-mark slot. Occupying a slot is the only composition route; the artwork identity is not configurable.
 
 -----
 
@@ -43,7 +51,7 @@ Another identity can leave this package out and mount a replacement occupant pac
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-Each selected occupant set installs through nested `ctx.slots.inject()` calls. Indus Orbit also waits on the hero declaration; all three occupants withdraw together when a required declaration collapses and return after redeclaration, without a partial brand mix during HMR. The browser half is [`src/client/index.ts`](src/client/index.ts); the node half is an empty Loader seat. The browser title is a build-environment concern (`DSH_CLIENT_TITLE`), outside the slot system.
+The Indus profile registers the sidebar and hero marks together; the official profile registers the sidebar pair. Each set is declaration-aware: nested `ctx.slots.inject()` calls wait on the sidebar declaration, so the set works whether this row activates before or after the declarer, withdraws both occupants when the declaration collapses, and leaves no partial brand mix during HMR. The independent `conversation.hero.frame` layer owns the canvas renderer and waits for its declaration through `ctx.slots.inject()`. While `hero` is true it paints the canvas at negative `z-index`, which the frame contract places above the Conversation background and below all Conversation content. It plays on primary clicks that reach its own frame outside controls and the composer card; clicks from portaled overlays and clicks that end a text selection inside the frame are ignored. It never changes the composer or conversation state. The renderer takes its ink from the canvas's computed color; the layer reads `useTheme(s => s.active)` and asks for a repaint at the next frame when the theme or a token override layer changes, so the plugin injects `theme`. The browser half is [`src/client/index.ts`](src/client/index.ts); the node half is an empty Loader seat. The [frame atlas](src/client/assets/breach-atlas.webp) derives from the user-supplied [showcase video](https://yinghuo-hg.deepseek.com/wuyexinrui/dev-cpu/web-showcase/orca.mp4): 1.5–7.2 seconds at 24 frames per second, sampled to 192 × 108 cells and stored as lossless WebP. Its red and green channels encode dot radius and opacity at 32 levels; the renderer reads it once after the first eligible click. The browser title is a build-environment concern (`DSH_CLIENT_TITLE`), outside the slot system.
 
 </details>
 
@@ -55,7 +63,7 @@ Each selected occupant set installs through nested `ctx.slots.inject()` calls. I
 Read these pages when the brand surface is not enough. They move from the slots this package occupies to the shell that renders them.
 
 - [ui-sidebar](../ui-sidebar/README.md) — declares `sidebar.brand.mark` and `sidebar.brand.name` and renders their fallbacks.
-- [ui-conversation](../ui-conversation/README.md) — declares `conversation.hero.brand.mark` in the hero.
+- [ui-conversation](../ui-conversation/README.md) — declares `conversation.hero.brand.mark` in the hero and the `conversation.hero.frame` layer this package occupies.
 - [Web client architecture](../../../docs/subsystems/web-client.md) — how browser plugin rows load and register slots.
 
 -----
@@ -76,7 +84,8 @@ None; this package neither assembles nor sends a provider request.
 
 These limits define how brand presentation is supplied. They are current package constraints, not a brand-design comparison or a task backlog.
 
-- **Build-selected identity** — choosing another identity requires an explicit build profile or a replacement occupant package.
+- **One occupant set** — alternative presentation belongs in another Cordis package occupying the same slots.
+- **Decorative rendering requires Canvas 2D** — unavailable contexts or reduced-motion preference leave the home clear.
 - **The browser title is independent** — `DSH_CLIENT_TITLE` selects title text at build time rather than through a UI slot.
 
 <a id="dev-note"></a>

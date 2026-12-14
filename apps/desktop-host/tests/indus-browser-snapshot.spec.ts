@@ -7,6 +7,8 @@ import { PassThrough, Readable, Writable } from 'node:stream'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { importOwnedBrowserSnapshot, stageOwnedBrowserSnapshot } from '../src/indus-browser-snapshot.ts'
 
+vi.mock('node:fs/promises', { spy: true })
+
 const neverAborted = new AbortController().signal
 
 async function fixture(signal = neverAborted) {
@@ -245,6 +247,31 @@ it.each([
   await expect(importOwnedBrowserSnapshot(source, parent, snapshot.manifestSha256, neverAborted))
     .rejects.toMatchObject({ code: 'invalid_snapshot' })
   expect(await readdir(parent)).toEqual([])
+})
+
+it('closes stalled input and removes the guest directory when a file cannot be opened', async () => {
+  const parent = await guestParent()
+  const directory = await mkdtemp(join(parent, 'io-h-import-'))
+  await writeFile(join(directory, 'b'), 'existing file')
+  vi.mocked(mkdtemp).mockResolvedValueOnce(directory)
+
+  const files = [workspaceFile('a'), { path: 'b', bytes: 1, sha256: createHash('sha256').update('x').digest('hex') }]
+  const { frame, manifestSha256 } = frameWithManifest({ protocol, files, totalBytes: 1 })
+  const source = new PassThrough()
+  const settled = vi.fn()
+  const importing = importOwnedBrowserSnapshot(source, parent, manifestSha256, neverAborted).then(
+    () => settled('published'),
+    (error: unknown) => settled(error),
+  )
+  source.write(frame.subarray(0, -32))
+  try {
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(expect.objectContaining({ code: 'EEXIST' })))
+    expect(source.destroyed).toBe(true)
+    expect(await readdir(parent)).toEqual([])
+  } finally {
+    source.destroy()
+    await importing
+  }
 })
 
 it('withholds the completed files until EOF and removes them if the owner cancels first', async () => {

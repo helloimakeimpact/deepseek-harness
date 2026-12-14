@@ -3,10 +3,11 @@
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { DesktopPackageTargetName } from './package-target.ts'
-import { createDesktopCos } from './desktop-cos.ts'
-import { requiredEnvironmentValue, resolveDesktopAutoUpdateEnvironment, resolveDesktopUploadConfig } from './desktop-auto-update-environment.mjs'
+import { createDesktopCos } from '@deepseek-ai/dsh-desktop-publisher/desktop-cos.ts'
+import { requiredEnvironmentValue, resolveDesktopAutoUpdateEnvironment, resolveDesktopUploadConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { desktopTargetPlatform } from './desktop-build-paths.mjs'
 import { loadDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+import { assertDesktopProfileUpdates } from '@deepseek-ai/dsh-desktop-publisher/desktop-product-profile.mjs'
 import { createDesktopUploadPlan, type DesktopUploadPlan } from './desktop-upload-plan.ts'
 import { desktopReleaseTag, tagDesktopRelease } from './desktop-release-tag.ts'
 import { uploadDesktopRelease } from './desktop-upload-run.ts'
@@ -83,6 +84,7 @@ export async function uploadDesktopTarget(args: string[]): Promise<void> {
   if (values['purge-only'] && !values.latest) {
     throw new DesktopUploadUsageError('desktop upload: --purge-only requires --latest')
   }
+  assertDesktopProfileUpdates(process.env)
   let fileEnvironment: NodeJS.ProcessEnv
   try {
     fileEnvironment = loadDesktopPackageEnvironment(desktopTargetPlatform(name).platform)

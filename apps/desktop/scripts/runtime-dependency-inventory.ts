@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
-import { satisfies, valid } from 'semver'
+import { lt, satisfies, valid } from 'semver'
 import { DESKTOP_RUNTIME_SECURITY_OVERRIDES } from './runtime-patch-policy.ts'
 
 /** Metadata sealed by the existing runtime file inventory. */
@@ -28,7 +28,7 @@ export function assertReviewedRuntimeDependency(name: string, version: string): 
   for (const [selector, patchedVersion] of Object.entries(DESKTOP_RUNTIME_SECURITY_OVERRIDES)) {
     const separator = selector.lastIndexOf('@')
     if (name !== selector.slice(0, separator)) continue
-    if (valid(version) === null || satisfies(version, selector.slice(separator + 1), { includePrerelease: true })) {
+    if (valid(version) === null || (lt(version, patchedVersion) && satisfies(version, selector.slice(separator + 1), { includePrerelease: true }))) {
       throw new Error(`desktop dependencies: ${name}@${version} requires reviewed ${name}@${patchedVersion} or a qualified successor`)
     }
   }

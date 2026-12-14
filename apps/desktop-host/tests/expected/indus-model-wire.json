@@ -4,7 +4,12 @@
     "messages": [
       {
         "role": "user",
-        "content": "Use echo to say hello."
+        "content": [
+          {
+            "type": "text",
+            "text": "Use echo to say hello."
+          }
+        ]
       }
     ],
     "stream": true,
@@ -38,7 +43,12 @@
     "messages": [
       {
         "role": "user",
-        "content": "Use echo to say hello."
+        "content": [
+          {
+            "type": "text",
+            "text": "Use echo to say hello."
+          }
+        ]
       },
       {
         "role": "assistant",

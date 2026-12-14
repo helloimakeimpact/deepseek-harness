@@ -8,32 +8,23 @@
     "src"
   ],
   "references": [
-    {
-      "path": "../../vendor/cordis"
-    },
-    {
-      "path": "../../packages/core/agent"
-    },
-    {
-      "path": "../../packages/jobs/jobs"
-    },
-    {
-      "path": "../../packages/schedule/schedule"
-    },
-    {
-      "path": "../../packages/workspace/workspace"
-    },
-    {
-      "path": "../../packages/skill/skill-office"
-    },
-    {
-      "path": "../../packages/util/home-paths"
-    },
-    {
-      "path": "../../packages/skill/tool-workspace-dependencies"
-    },
+    { "path": "../../packages/llm/llm" },
+    { "path": "../../packages/llm/llm-pi-ai" },
+    { "path": "../../packages/core/tools" },
+
+    { "path": "../../packages/boot/remote-config" },
+    { "path": "../../packages/host/authentication-desktop" },
+    { "path": "../../vendor/cordis" },
+    { "path": "../../packages/core/agent" },
+    { "path": "../../packages/api/workspace-files/tsconfig.host.json" },
+    { "path": "../../packages/jobs/jobs" },
+    { "path": "../../packages/schedule/schedule" },
+    { "path": "../../packages/workspace/workspace" },
     {
       "path": "../cli"
+    },
+    {
+      "path": "../../packages/shared-texture/shared-texture/tsconfig.host.json"
     },
     {
       "path": "../../packages/boot/app-boot"
@@ -45,7 +36,7 @@
       "path": "../../packages/host/webserver"
     },
     {
-      "path": "../../packages/credentials/deepseek-account"
+      "path": "../../packages/account/deepseek-account"
     },
     {
       "path": "../../packages/boot/plugin-manager"
@@ -67,15 +58,6 @@
     },
     {
       "path": "../../packages/util/brand"
-    },
-    {
-      "path": "../../packages/llm/llm"
-    },
-    {
-      "path": "../../packages/llm/llm-pi-ai"
-    },
-    {
-      "path": "../../packages/core/tools"
     }
   ]
 }

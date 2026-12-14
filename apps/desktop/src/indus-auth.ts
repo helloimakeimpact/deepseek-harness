@@ -207,7 +207,8 @@ export class IndusAuth {
       !Number.isSafeInteger(token.expires_in) ||
       token.expires_in < 60 ||
       token.expires_in > 86400 ||
-      token.token_type !== 'bearer'
+      typeof token.token_type !== 'string' ||
+      token.token_type.toLowerCase() !== 'bearer'
     )
       throw new Error('Indus Orbit authentication tokens are invalid')
     if (!this.#isCurrent(generation)) return

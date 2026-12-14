@@ -41,9 +41,9 @@ it('bounds hosted coverage workers/partitions while preserving complete coverage
     expect(evaluate(env.DSH_GATE_CONCURRENCY!, owned)).toBe('1')
     expect(evaluate(env.DSH_COVERAGE_MAX_WORKERS!, 'deepseek-ai/deepseek-harness', 'selfhosted')).toBe('6')
     expect(env.DSH_COVERAGE_TEST_TIMEOUT_MS).toBe('90000')
-    expect((name.startsWith('windows-') ? windows : ci).jobs[name]!.steps).toContainEqual(expect.objectContaining({ run: 'pnpm run check:ci:coverage' }))
+    expect((name.startsWith('windows-') ? windows : ci).jobs[name]!.steps).toContainEqual(expect.objectContaining({ run: 'pnpm run check:ci:coverage-shard' }))
   }
-  expect(ci.jobs['all-checks-passed']!.needs).toEqual(expect.arrayContaining(['node-24', 'node-24-coverage', 'node-24-consumers', 'node-24-lint']))
+  expect(ci.jobs['all-checks-passed']!.needs).toEqual(expect.arrayContaining(['node-24', 'node-24-coverage-report', 'node-24-consumers', 'node-24-lint']))
   expect(windows.jobs['windows-checks-passed']!.needs).toEqual(expect.arrayContaining(['windows-build', 'windows-native-tests']))
   const native = windows.jobs['windows-native-tests']!.steps!.map(step => step.run ?? '').join('\n')
   expect(native).toContain('packages/sandbox/sandbox-windows-acl/tests/runner.spec.ts')

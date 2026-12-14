@@ -67,13 +67,13 @@ try {
         let stage = 'selection'; let selection; let providers;
         void (async () => {
           await ctx.loader.await(); for (const entry of ctx.loader.entries()) await entry.fiber?.await(); selection = ctx.agentDefaultModel.currentSelection();
-          providers = { list:ctx.llm.listProviders().map(item => item.id), overlays:ctx.get('profileContext')?.overlays?.map(item=>({id:item.id,insert:item.insert?.map(row=>row.id)})), entries:[...ctx.loader.entries()].filter(item=>['desktop-indus-model','llm-deepseek-account','agent-default-model'].includes(item.options.id)).map(item=>({id:item.options.id,disabled:item.options.disabled,effectiveDisabled:item.disabled,config:item.options.id==='agent-default-model'?item.options.config:undefined,state:item.fiber?.state,exports:Object.keys(item.moduleNamespace??{})})) }; stage = 'catalog';
+          providers = { list:ctx.llm.listProviders().map(item => item.id), overlayCount:ctx.get('profileContext')?.overlayPaths?.length, entries:[...ctx.loader.entries()].filter(item=>['desktop-indus-model','llm-deepseek-account','agent-default-model'].includes(item.options.id)).map(item=>({id:item.options.id,disabled:item.options.disabled,effectiveDisabled:item.disabled,config:item.options.id==='agent-default-model'?item.options.config:undefined,state:item.fiber?.state,exports:Object.keys(item.moduleNamespace??{})})) }; stage = 'catalog';
           const models = await ctx.llm.listModels('indus-orbit');
           stage = 'stream'; const assembler = new BlockAssembler();
           for await (const chunk of ctx.llm.stream({ ...selection, maxTokens: 32,
             messages: [createUserMessage({ content: [{type:'text',text:'Synthetic native smoke.'}], source:{kind:'model',...selection} })]
           })) assembler.push(chunk);
-          return { ready:true, selection, models:models.length, finish:assembler.finish.kind, providers: providers.list, upstreamAccountDisabled: [...ctx.loader.entries()].filter(item=>item.options.id==='llm-deepseek-account').every(item=>item.disabled && item.fiber===undefined) };
+          return { ready:true, selection, models:models.length, finish:assembler.finish.kind, providers: providers.list, upstreamAccountDisabled: [...ctx.loader.entries()].filter(item=>item.options.id==='llm-deepseek-account').some(item=>item.disabled && item.fiber===undefined) };
         })().then(value => {
           writeFileSync(${JSON.stringify(proof+'.tmp')}, JSON.stringify(value)); renameSync(${JSON.stringify(proof+'.tmp')}, ${JSON.stringify(proof)});
         }, error => { writeFileSync(${JSON.stringify(proof+'.tmp')}, JSON.stringify({ready:false,stage,selection,providers,profileEnvironment:process.env.DSH_CLIENT_BUILD_PROFILE,entry:process.argv[1],error:String(error?.message ?? 'Model probe failed').replace(/([?&](?:token|auth)=)[^\\s&]+/g,'$1[redacted]').slice(0,1000)})); renameSync(${JSON.stringify(proof+'.tmp')}, ${JSON.stringify(proof)}); });
@@ -95,11 +95,14 @@ try {
     PATH: process.env.PATH, HOME: process.env.HOME, USER: process.env.USER, TMPDIR: process.env.TMPDIR,
     DSH_HOME: home, DSH_CLIENT_BUILD_PROFILE: 'indus-orbit', DSH_TELEMETRY_DISABLED: '1',
   }
-  host = new DesktopHostProcess(process.execPath, runtime, profile, undefined, environment, undefined,
-    resolve(values.runtime),
-    { pnpm: join(source, 'apps/desktop/node_modules/pnpm/bin/pnpm.mjs'), nodeBin: dirname(process.execPath) },
-    undefined, undefined, () => broker.start())
-  await host.start()
+  host = new DesktopHostProcess(process.execPath, runtime, profile, {
+    environment,
+    primaryRuntime: resolve(values.runtime),
+    packageManager: { pnpm: join(source, 'apps/desktop/node_modules/pnpm/bin/pnpm.mjs'), nodeBin: dirname(process.execPath) },
+    modelConnection: () => broker.start(),
+  })
+  const ready = await host.start()
+  assert.ok(ready.authenticationCookie.length > 0, 'Host authentication was not established')
   await host.updateTasks('inspect')
   const received = await result
   if (received.ready !== true) throw new Error(JSON.stringify(received))

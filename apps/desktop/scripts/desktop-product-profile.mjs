@@ -1,4 +1,5 @@
 /** Prevent the Indus Orbit preview from inheriting upstream release credentials or update services. */
+import { desktopReleaseProfile } from '@deepseek-ai/dsh-desktop-publisher/desktop-product-profile.mjs'
 import { desktopProduct } from '../src/product.ts'
 
 /**
@@ -7,16 +8,7 @@ import { desktopProduct } from '../src/product.ts'
  * @returns {ReturnType<typeof desktopProduct>} Selected native identity.
  */
 export function desktopPackagingProduct(environment) {
-  const selected = environment.DSH_BUILD_CLIENT_PROFILE
-  const embedded = environment.DSH_CLIENT_BUILD_PROFILE
-  if (selected !== undefined && embedded !== undefined && selected !== embedded) {
-    throw new Error('desktop profile: selected profile differs from the built client profile; rebuild with the selected profile')
-  }
-  const profile = selected ?? embedded
-  if (profile !== undefined && profile !== 'official' && profile !== 'local' && profile !== 'indus-orbit') {
-    throw new Error('desktop profile: expected official, local or indus-orbit')
-  }
-  return desktopProduct(profile)
+  return desktopProduct(desktopReleaseProfile(environment) ?? 'official')
 }
 
 /**
@@ -28,16 +20,5 @@ export function desktopPackagingProduct(environment) {
 export function assertDesktopProfilePackaging(environment, unsigned) {
   if (desktopPackagingProduct(environment).profile === 'indus-orbit' && !unsigned) {
     throw new Error('desktop profile: I/O Harness supports unsigned local previews only; fork signing, accounts and update publication require review')
-  }
-}
-
-/**
- * Reject upstream feed and upload resolution for the fork, including explicit upstream settings.
- * @param {NodeJS.ProcessEnv} environment - Update or upload environment.
- * @returns {void}
- */
-export function assertDesktopProfileUpdates(environment) {
-  if (!desktopPackagingProduct(environment).updatesEnabled) {
-    throw new Error('desktop profile: I/O Harness has no approved update or upload destination')
   }
 }

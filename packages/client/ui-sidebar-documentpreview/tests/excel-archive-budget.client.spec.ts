@@ -2,11 +2,11 @@
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js/lib/zip-core-native.js'
 import { strToU8, unzipSync, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
-import { Config } from '../src/config.ts'
+import { EXCEL_DEFAULTS } from '../src/defaults.ts'
 import { convertExcel } from '../src/client/excel/convert.ts'
 import { XlsxPreviewArchive } from '../src/client/excel/xlsx-archive.ts'
 
-const limits = Config({ excel: { maxArchiveEntries: 2, maxUncompressedBytes: 64 } }).excel
+const limits = { ...EXCEL_DEFAULTS, maxArchiveEntries: 2, maxUncompressedBytes: 64 }
 const part = 'xl/workbook.xml'
 const bytes = strToU8('x'.repeat(32))
 

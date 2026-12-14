@@ -1,5 +1,5 @@
 ---
-description: "按构建选择 DeepSeek Harness 或 Indus Orbit 品牌填充；供维护者选择客户端身份并检查 slot 生命周期。"
+description: "官方侧栏品牌与默认首页点击浮出的像素鲸鱼。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-本分支让 `indus-orbit` 客户端构建在侧栏和会话首屏显示右上角配有现有像素 I/O 标志的 `[H]` 标志，并突出显示 H 字标、Harness 全称及 Indus Orbit 基金会身份。`official` profile 保留 DeepSeek Harness 品牌；未选择的 profile 保留外壳回退。本包不保留运行时状态，也不影响模型请求。
+本包为 local 和 official profile 的空白首页提供点击浮出的像素鲸鱼，并让以 `official` profile 构建的客户端显示 DeepSeek Harness 侧栏品牌图形。随产品提供的 Web 与 Desktop 组合默认加载本包。`indus-orbit` profile 提供 I/O Harness 侧栏和首屏标志；其他构建 profile 保留原有品牌。官方首屏标志仍使用动画鱼回退。背景只持有临时 Canvas 资源，不增加模型请求。
 
 ## 目录
 
@@ -25,15 +25,23 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-随附的 Web bundle 已挂载本插件。命名构建配置 `DSH_BUILD_CLIENT_PROFILE=indus-orbit` 负责 I/O Harness 标题与公开身份；`official` 保留上游身份。[Indus Orbit 预览参考](../../../docs/indus-orbit-terminal-preview.zh.md)说明本分支的分发限制。
+随产品提供的 Web 与 Desktop 组合已挂载本插件。首页反馈不需要额外安装或启用；`official` 客户端构建还会注册 DeepSeek 侧栏图形。
 
 ### 选择 profile
 
-`DSH_CLIENT_BUILD_PROFILE` 选择填充。`indus-orbit` 一起填充侧栏标志、名称和首屏标志。其由代码绘制、带有自有 I/O 标志的 `[H]` 栅格主文件保持静止，会话语言字典在两种界面语言中使用获准的英文品牌语句。`official` 只填充上游侧栏；其他值不注册填充。所有 profile 都会校验插件。
+`DSH_CLIENT_BUILD_PROFILE` 决定渲染哪个品牌。`indus-orbit` 同时填充侧栏标志、名称和首屏标志。`official` 构建显示官方侧栏标志和名称；其他取值保留外壳回退——鱼形标志与本地构建标签。官方会话首屏显示来自 `dsh-client-ui-conversation` 的动画首屏鱼，因为这个回退本身就是官方标志。插件在各 profile 下都会加载并通过校验；品牌图形注册受 profile 门控，local 和 official profile 共用首页背景，`indus-orbit` 保持背景留白。
+
+### 首页反馈
+
+默认首页保持留白，主按钮点击空白处才播放一次浅灰色鲸鱼跃起。每次播放结束后的点击在点阵与代码填充之间交替，首次为点阵；两种填充使用相同的大幅动态轮廓。动画持续 5.7 秒，随后清空。连续点击不会打断当前播放。点击由鲸鱼的 frame 层自己判定：外框内部的留白可触发播放，包括输入卡片两侧的空白；输入框、控件、输入卡片、portal 出去的浮层以及结束文字选择的点击都不触发。Canvas 不获取焦点或指针事件，点击由外框接收。窄屏首页中的鲸鱼保留较大比例，在 Canvas 边缘裁切，不增加横向滚动。减少动态效果偏好会禁用它，离开空白首页时释放动画与观察器。
+
+鲸鱼使用非常浅的主题中性色，呈现轻微的背景隐纹；代码文字的对比度略高于点阵。水花保留细小颗粒并使用较深的颜色，尤其是入水时左侧的水花。随包帧图提供动作，首次符合条件的点击时由浏览器经插件 asset 路由加载一次。代码填充使用密排的 7px 文字，内容只来自预设的代码标语，出水与入水时文本随动态轮廓裁切。解码或像素读取失败时停止装饰，首页仍可正常使用，并在日志中提示重新加载。
+
+图形参数固定，本行不接受配置。这是内置呈现，没有需要单独安装的 Bundle 或插件页面开关。
 
 ### 替换品牌
 
-其他身份可省略本包并挂载替代填充包。本分支和替代包都无需重写通用侧栏、执行控件或会话状态。构建期品牌选择不会连接 Messaging 账户或启用提供方。
+自有身份的部署不组合本包，而是组合另一个占据侧栏 slot 和 `conversation.hero.frame` 层——以及首屏标志 slot——的包。占据 slot 是唯一的组合路径；品牌图形身份不可配置。
 
 -----
 
@@ -43,7 +51,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-每组填充通过嵌套的 `ctx.slots.inject()` 调用安装。Indus Orbit 还等待首屏声明；任一所需声明消失时三个填充一并撤回，重新声明后恢复，HMR 期间不会留下残缺的品牌混合。浏览器半部是 [`src/client/index.ts`](src/client/index.ts)；node 半部是一个空 Loader 座位。浏览器标题是构建环境的事（`DSH_CLIENT_TITLE`），不在 slot 系统之内。
+Indus profile 将侧栏和首屏标志一起注册，official profile 注册侧栏的两个填充。每组注册都感知声明：嵌套的 `ctx.slots.inject()` 调用等待侧栏声明，因此无论本行在声明者之前还是之后激活，这组注册都能工作；声明消失时两个填充一并撤回，HMR 期间也不会留下残缺的品牌混合。独立的 `conversation.hero.frame` 层持有 Canvas 绘制器，通过 `ctx.slots.inject()` 等待声明；`hero` 为 true 时它以负 `z-index` 绘制 Canvas，按 frame 层约定画在 Conversation 背景之上、所有 Conversation 内容之下。它在点击落到自身外框、且不在控件和输入卡片上时播放；portal 浮层的点击以及结束外框内文字选择的点击会被忽略。它不更改输入框或会话状态。绘制器从 Canvas 的计算颜色取墨色；该层读取 `useTheme(s => s.active)`，主题或 token 覆盖层变化时请求在下一帧重绘，因此插件 inject `theme`。浏览器半部是 [`src/client/index.ts`](src/client/index.ts)；node 半部是空的 Loader 席位。[帧图](src/client/assets/breach-atlas.webp) 来自用户提供的[展示视频](https://yinghuo-hg.deepseek.com/wuyexinrui/dev-cpu/web-showcase/orca.mp4)：截取 1.5–7.2 秒，以每秒 24 帧采样为 192 × 108 个单元，以无损 WebP 存储。红色与绿色通道以 32 级分别编码圆点半径和不透明度；绘制器在首次符合条件的点击后读取一次。浏览器标题是构建环境的事（`DSH_CLIENT_TITLE`），不在 slot 系统之内。
 
 </details>
 
@@ -55,7 +63,7 @@ kind: "package-reference"
 当品牌面不够用时阅读以下页面。它们从本包占据的 slot 进入渲染这些 slot 的外壳。
 
 - [ui-sidebar](../ui-sidebar/README.zh.md)——声明 `sidebar.brand.mark` 与 `sidebar.brand.name` 并渲染其回退。
-- [ui-conversation](../ui-conversation/README.zh.md)——在首屏声明 `conversation.hero.brand.mark`。
+- [ui-conversation](../ui-conversation/README.zh.md)——在首屏声明 `conversation.hero.brand.mark`，以及本包占用的 `conversation.hero.frame` 层。
 - [Web 客户端架构](../../../docs/subsystems/web-client.zh.md)——浏览器插件行如何加载并注册 slot。
 
 -----
@@ -76,7 +84,8 @@ kind: "package-reference"
 
 这些限制界定了品牌呈现的供给方式。它们是当前包约束，不是品牌设计对比或任务积压。
 
-- **按构建选择身份**——其他身份需要明确的构建 profile 或替代填充包。
+- **只有一组填充**——替代呈现属于占据相同 slot 的另一个 Cordis 包。
+- **装饰绘制需要 Canvas 2D**——上下文不可用或偏好减少动态效果时，首页保持留白。
 - **浏览器标题独立**——`DSH_CLIENT_TITLE` 在构建时选择标题文本，而非通过 UI slot。
 
 <a id="dev-note"></a>

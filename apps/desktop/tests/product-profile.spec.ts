@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { desktopProduct } from '../src/product.ts'
 import { resolveDesktopLocale } from '../src/locale.ts'
 import { assertDesktopProfilePackaging, desktopPackagingProduct } from '../scripts/desktop-product-profile.mjs'
-import { resolveDesktopAutoUpdateConfig, resolveDesktopUploadConfig } from '../scripts/desktop-auto-update-environment.mjs'
+import { resolveDesktopAutoUpdateConfig, resolveDesktopUploadConfig } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 
 afterEach(() => vi.unstubAllEnvs())
 

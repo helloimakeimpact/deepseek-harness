@@ -1,9 +1,9 @@
 /** Shared display cells, resource limits, and parser failure categories. */
 import { update as formatNumber, type Cell, type Sheet, type SheetConfig } from '@fortune-sheet/core'
-import type { Config } from '../../config.ts'
+import type { ExcelLimits } from '../../types.ts'
 
 /** File, ZIP extraction, worksheet area, and Worker lifetime limits. */
-export type ExcelLimits = Config['excel']
+export type { ExcelLimits }
 
 /** Content categories reported in stable order when XLSX preview omits them. */
 export const EXCEL_UNSUPPORTED_FEATURES = ['charts', 'images', 'shapes', 'conditionalFormatting'] as const

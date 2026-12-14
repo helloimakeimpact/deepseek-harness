@@ -11,11 +11,14 @@ import { apply as hostApply } from '../src/index.ts'
 afterEach(() => {
   cleanup()
   vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 const HOLES = [
   'sidebar.brand.mark',
   'sidebar.brand.name',
+  'conversation.hero.frame',
 ] as const
 
 const HERO_HOLE = 'conversation.hero.brand.mark'
@@ -23,10 +26,15 @@ const HERO_HOLE = 'conversation.hero.brand.mark'
 async function bench(declare = true) {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
+  // The plugin injects `theme` because the whale reads the `useTheme` standard prop that service's owner publishes.
+  ctx.provide('theme', {} as never)
   const slots = ctx.get('slots') as SlotRegistry
   const declareHoles = () => slots.register({
     name: 'root',
-    children: Object.fromEntries([...HOLES, HERO_HOLE].map(name => [name, { kind: 'single', scope: 'root' }])),
+    children: Object.fromEntries([...HOLES, HERO_HOLE].map(name => [name, {
+      kind: name === 'conversation.hero.frame' ? 'hoc' : 'single',
+      scope: 'root',
+    }])),
   } as never, () => null)
   const disposeHoles = declare ? declareHoles() : undefined
   return { ctx, slots, declareHoles, disposeHoles }
@@ -37,15 +45,17 @@ describe('official browser-brand plugin', () => {
     expect(hostApply).not.toThrow()
   })
 
-  it('declares only the slot service it uses', () => {
-    expect(inject).toEqual(['slots'])
+  it('declares the slot registry and the theme owner of the useTheme prop', () => {
+    expect(inject).toEqual(['slots', 'theme'])
   })
 
-  it('leaves every slot empty outside the official build profile', async () => {
+  it('keeps local sidebar branding and provides the same blank-home feedback', async () => {
     vi.stubEnv('DSH_CLIENT_BUILD_PROFILE', 'local')
     const subject = await bench()
     await subject.ctx.plugin({ inject: [...inject], apply }).await()
-    for (const hole of HOLES) expect(subject.slots.entries(hole)).toHaveLength(0)
+    expect(subject.slots.entries('sidebar.brand.mark')).toHaveLength(0)
+    expect(subject.slots.entries('sidebar.brand.name')).toHaveLength(0)
+    expect(subject.slots.entries('conversation.hero.frame')).toHaveLength(1)
   })
 
   it('fills declarations before or after apply and removes every occupant on teardown', async () => {
@@ -84,7 +94,8 @@ describe('official browser-brand plugin', () => {
     const subject = await bench(false)
     const fiber = subject.ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
-    const holes = [...HOLES, HERO_HOLE] as const
+    const holes = ['sidebar.brand.mark', 'sidebar.brand.name', HERO_HOLE] as const
+    expect(subject.slots.entries('conversation.hero.frame')).toHaveLength(0)
     for (const hole of holes) expect(subject.slots.entries(hole)).toHaveLength(0)
     const dispose = subject.declareHoles()
     await Promise.resolve()
@@ -114,6 +125,21 @@ describe('official browser-brand plugin', () => {
     expect(image?.classList.contains('host-placement')).toBe(true)
     mark.rerender(<IndusBrandMark size={24} />)
     expect(image?.getAttribute('width')).toBe('24')
+  })
+
+  it('registers the whale as a self-contained frame layer without replacing the hero mark', async () => {
+    vi.stubEnv('DSH_CLIENT_BUILD_PROFILE', 'official')
+    const subject = await bench()
+    const fiber = subject.ctx.plugin({ inject: [...inject], apply })
+    try {
+      await fiber.await()
+      const [entry] = subject.slots.entries('conversation.hero.frame')
+      expect(entry?.options.id).toBe('pixel-whale')
+      expect(entry?.inject).toBeUndefined()
+      expect(subject.slots.entries(HERO_HOLE)).toHaveLength(0)
+    } finally {
+      await fiber.dispose()
+    }
   })
 
   it('renders the official name independently from both requested mark sizes', () => {

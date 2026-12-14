@@ -1,6 +1,6 @@
 /** Stage and transfer locally selected workspace files over a private guest stream. */
 import { createHash } from 'node:crypto'
-import { constants, createWriteStream } from 'node:fs'
+import { constants } from 'node:fs'
 import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -229,12 +229,14 @@ async function importFile(reader: SnapshotFrameReader, directory: string, file: 
   const target = join(directory, file.path)
   await mkdir(dirname(target), { recursive: true, mode: 0o700 })
   const digest = createHash('sha256')
-  await pipeline(async function* () {
+  async function* content(): AsyncGenerator<Buffer> {
     for await (const chunk of reader.chunks(file.bytes)) {
       digest.update(chunk)
       yield chunk
     }
-  }, createWriteStream(target, { flags: 'wx', mode: 0o600 }), { signal })
+  }
+  // Open the file and finish each write before asking the frame reader for more input.
+  await writeFile(target, content(), { flag: 'wx', mode: 0o600, signal })
   if (digest.digest('hex') !== file.sha256) throw invalidSnapshot()
 }
 

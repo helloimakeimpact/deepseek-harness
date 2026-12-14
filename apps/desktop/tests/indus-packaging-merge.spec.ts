@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { loadDesktopPackageEnvironment } from '../scripts/desktop-package-environment.mjs'
-import { assertDesktopProfilePackaging, assertDesktopProfileUpdates, desktopPackagingProduct } from '../scripts/desktop-product-profile.mjs'
+import { assertDesktopProfilePackaging, desktopPackagingProduct } from '../scripts/desktop-product-profile.mjs'
+import { assertDesktopProfileUpdates } from '@deepseek-ai/dsh-desktop-publisher/desktop-product-profile.mjs'
 
 describe('upstream and I/O H packaging profiles', () => {
   const fork = { DSH_BUILD_CLIENT_PROFILE: 'indus-orbit', DSH_CLIENT_BUILD_PROFILE: 'indus-orbit' }
