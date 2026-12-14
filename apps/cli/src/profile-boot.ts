@@ -251,7 +251,7 @@ export interface RunProfileOptions {
   /** Loaded application profile; bypasses named profile initialization when supplied. */
   resolvedProfile?: ResolvedProfileRuntime | undefined
   /** Application defaults below editable profile/home patches, retained during live recomposition. */
-  defaultPatches?: readonly PatchOptions[] | undefined
+  defaultPatches?: ProfileContext['defaultPatches']
   /** Shipped template that replaces the named profile before boot. */
   fromDefaultProfile?: string | undefined
   /** `--patch` overlay paths, in argv order. */
