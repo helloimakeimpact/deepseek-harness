@@ -8,13 +8,13 @@ type IndusBrandMarkProps = HeroBrandMarkOwnerProps & SidebarBrandMarkOwnerProps
 
 /**
  * Render the bracketed H master with the owned I/O signature in its upper right.
- * @param props - Host-supplied dimensions and placement class.
+ * @param props - Host-supplied mark size.
  * @returns decorative artwork paired with visible product text.
  */
-export function IndusBrandMark({ size, className }: IndusBrandMarkProps) {
+export function IndusBrandMark({ size }: IndusBrandMarkProps) {
   return (
     <span className={css.mark}>
-      <img src={mark} width={size} height={size} className={className} alt="" aria-hidden="true" />
+      <img src={mark} width={size} height={size} alt="" aria-hidden="true" />
     </span>
   )
 }
