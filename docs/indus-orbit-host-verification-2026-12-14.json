@@ -1,0 +1,35 @@
+{
+  "scope": "Local Apple Silicon development Host with disposable identity and synthetic model broker",
+  "source": "d0f5507b41fe7c3fb62270924ee8b46a9d97a708",
+  "upstream": "5cbf6b8d614020bb10f4c1343b0f26c61a40767f",
+  "node": "24.22.3",
+  "verificationScript": "scripts/verify-indus-desktop-host.ts",
+  "receipt": {
+    "date": "2026-12-14",
+    "state": "Verified",
+    "builtHost": true,
+    "profile": "desktop / indus-orbit",
+    "ready": true,
+    "selection": {
+      "provider": "indus-orbit",
+      "model": "io/harness-primary"
+    },
+    "models": 1,
+    "finish": "stop",
+    "providers": [
+      "deepseek-official",
+      "indus-orbit"
+    ],
+    "upstreamAccountDisabled": true,
+    "syntheticGatewayOperations": 1,
+    "realProviderCalls": 0,
+    "originalAccountStateTouched": false,
+    "hostedCreditGrant": false
+  },
+  "remaining": [
+    "Packaged app launch and sign-in",
+    "Workspace credit renewal and approved live model receipt",
+    "Isolated browser guest and session handoff",
+    "Public installer qualification"
+  ]
+}
