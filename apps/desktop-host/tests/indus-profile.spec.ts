@@ -17,6 +17,10 @@ it('applies I/O account and telemetry policy to real bundle rows across upstream
     expect(shipped.some(row => row.id === id), id).toBe(true)
     expect(entries.find(row => row.id === id)?.disabled, id).toBe(true)
   }
-  expect(entries.filter(row => row.id === 'desktop-indus-model')).toMatchObject([{ name: '@deepseek-ai/dsh-desktop-host' }])
+  expect(entries.find(row => row.id === 'web-runtime')?.config).toMatchObject({
+    printUrl: false, openBrowser: false, surfaceContext: true,
+  })
+  // The desktop Host installs its private model plugin directly, outside the CLI package graph.
+  expect(entries.some(row => row.id === 'desktop-indus-model')).toBe(false)
   expect(entries.find(row => row.id === 'llm-deepseek')?.disabled).toBe(false)
 })

@@ -21,7 +21,7 @@ import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication.ts'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
 
-export { name, inject, apply } from './indus-model-entry.ts'
+import * as IndusModel from './indus-model-entry.ts'
 
 async function main(): Promise<void> {
   const runId = randomUUID() as PluginOperationRunId
@@ -171,9 +171,19 @@ async function main(): Promise<void> {
   control.quitInspection = installDesktopQuitInspection(ctx)
   if (receiverPath !== undefined) ctx.provide('desktopFrameReceiver', { path: receiverPath })
   await ctx.plugin(sharedTexture)
-  if (process.env.DSH_CLIENT_BUILD_PROFILE !== 'indus-orbit') installPlatformSessionPublisher(ctx, (session) => {
-    if (process.connected) process.send?.({ type: 'platform-session', session })
-  })
+  if (process.env.DSH_CLIENT_BUILD_PROFILE === 'indus-orbit') {
+    // The profile resolves packages from the CLI installation. Its private desktop sibling
+    // must be attached by the Host before the shell receives a ready signal.
+    await ctx.plugin(IndusModel).await()
+    if (!canPublish()) return
+    if (!ctx.llm.listProviders().some(provider => provider.id === 'indus-orbit')) {
+      throw new Error('I/O model adapter did not register during desktop startup')
+    }
+  } else {
+    installPlatformSessionPublisher(ctx, (session) => {
+      if (process.connected) process.send?.({ type: 'platform-session', session })
+    })
+  }
   await ctx.plugin(DesktopAuthentication, { readSecret: () => secret }).await()
   if (!canPublish()) return
   const admission = ctx.connection.authentication.authenticate({

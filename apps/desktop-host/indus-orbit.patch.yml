@@ -1,7 +1,4 @@
 # Indus Orbit owns identity and provider activation; no upstream account is loaded.
-- insert:
-    - id: desktop-indus-model
-      name: '@deepseek-ai/dsh-desktop-host'
 - id: deepseek-account
   disabled: true
 - id: cli-account
@@ -24,3 +21,10 @@
   disabled: true
 - id: session-telemetry-otel
   disabled: true
+# Desktop authenticates via IPC. Keep local login URLs out of the shell's stdout.
+- id: web-runtime
+  config:
+    publicUrl: !!js ctx.webStartup.publicUrl
+    surfaceContext: true
+    printUrl: false
+    openBrowser: false

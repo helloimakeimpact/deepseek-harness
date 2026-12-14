@@ -67,7 +67,7 @@ try {
         let stage = 'selection'; let selection; let providers;
         void (async () => {
           await ctx.loader.await(); for (const entry of ctx.loader.entries()) await entry.fiber?.await(); selection = ctx.agentDefaultModel.currentSelection();
-          providers = { list:ctx.llm.listProviders().map(item => item.id), overlayCount:ctx.get('profileContext')?.overlayPaths?.length, entries:[...ctx.loader.entries()].filter(item=>['desktop-indus-model','llm-deepseek-account','agent-default-model'].includes(item.options.id)).map(item=>({id:item.options.id,disabled:item.options.disabled,effectiveDisabled:item.disabled,config:item.options.id==='agent-default-model'?item.options.config:undefined,state:item.fiber?.state,exports:Object.keys(item.moduleNamespace??{})})) }; stage = 'catalog';
+          providers = { list:ctx.llm.listProviders().map(item => item.id), overlayCount:ctx.get('profileContext')?.overlayPaths?.length, entries:[...ctx.loader.entries()].filter(item=>['llm-deepseek-account','agent-default-model'].includes(item.options.id)).map(item=>({id:item.options.id,disabled:item.options.disabled,effectiveDisabled:item.disabled,config:item.options.id==='agent-default-model'?item.options.config:undefined,state:item.fiber?.state,exports:Object.keys(item.moduleNamespace??{})})) }; stage = 'catalog';
           const models = await ctx.llm.listModels('indus-orbit');
           stage = 'stream'; const assembler = new BlockAssembler();
           for await (const chunk of ctx.llm.stream({ ...selection, maxTokens: 32,
@@ -88,11 +88,14 @@ try {
       void readFile(proof, 'utf8').then(text => record(JSON.parse(text))).then(resolve, reject)
     })
     watcher.on('error', reject)
-    timer = setTimeout(() => { reject(new Error('Built Host probe timed out')) }, 45_000)
   })
   void result.catch(() => undefined)
+  let stage = 'startup'
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => { reject(new Error(`Built Host ${stage} timed out`)) }, 45_000)
+  })
   const environment = {
-    PATH: process.env.PATH, HOME: process.env.HOME, USER: process.env.USER, TMPDIR: process.env.TMPDIR,
+    PATH: process.env.PATH, HOME: home, USER: process.env.USER, TMPDIR: process.env.TMPDIR,
     DSH_HOME: home, DSH_CLIENT_BUILD_PROFILE: 'indus-orbit', DSH_TELEMETRY_DISABLED: '1',
   }
   host = new DesktopHostProcess(process.execPath, runtime, profile, {
@@ -101,17 +104,21 @@ try {
     packageManager: { pnpm: join(source, 'apps/desktop/node_modules/pnpm/bin/pnpm.mjs'), nodeBin: dirname(process.execPath) },
     modelConnection: () => broker.start(),
   })
-  const ready = await host.start()
+  const ready = await Promise.race([host.start(), deadline])
   assert.ok(ready.authenticationCookie.length > 0, 'Host authentication was not established')
-  await host.updateTasks('inspect')
-  const received = await result
+  stage = 'model probe'
+  await Promise.race([host.updateTasks('inspect'), deadline])
+  const received = await Promise.race([result, deadline])
   if (received.ready !== true) throw new Error(JSON.stringify(received))
   assert.equal(received.ready, true)
   assert.deepEqual(received.selection, { provider: 'indus-orbit', model: 'io/harness-primary' })
+  assert.equal(received.models, 1)
   assert.equal(received.finish, 'stop')
   assert.equal(received.upstreamAccountDisabled, true)
   assert.ok(Array.isArray(received.providers) && received.providers.includes('indus-orbit'))
   assert.equal(paidOperations, 1)
+  await broker.close()
+  await host.stop(true)
   await writeFile(output, JSON.stringify({ date: new Date().toISOString().slice(0, 10), state: 'Verified', builtHost: true,
     profile: 'desktop / indus-orbit', ...received, syntheticGatewayOperations: paidOperations,
     realProviderCalls: 0, originalAccountStateTouched: false, hostedCreditGrant: false }, null, 2)+'\n')
@@ -124,7 +131,9 @@ try {
 } finally {
   clearTimeout(timer)
   watcher?.close()
-  try { await broker.close() } finally { await host?.stop(true) }
-
-  await rm(root, { recursive: true, force: true })
+  try { await broker.close() } finally {
+    try { await host?.stop() } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
 }
