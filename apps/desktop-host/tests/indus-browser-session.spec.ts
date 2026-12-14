@@ -470,6 +470,62 @@ describe('owned browser model publication and dispatch authority', () => {
     session.cancel()
     await agent.whenIdle()
   })
+
+  it('admits a retry when the Session rejected the first inbox append', async () => {
+    const f = await runtime()
+    const { session, agent } = await f.create()
+    const before = agent.session.seq
+    const rejectAppend = f.ctx.on('internal/dispatch', (_mode, name) => {
+      if (name === 'session/event') throw new Error('synthetic inbox append refusal')
+    })
+    try {
+      expect(() => session.prompt('retryable', 'One question')).toThrow()
+      expect(agent.session.seq).toBe(before)
+      expect(agent.inbox.nextTurn).toEqual([])
+    } finally {
+      await rejectAppend()
+    }
+
+    expect(session.prompt('retryable', 'One question')).toEqual({ id: 'retryable', duplicate: false })
+    await agent.whenIdle()
+    expect(session.prompt('retryable', 'One question')).toEqual({ id: 'retryable', duplicate: true })
+    expect(f.adapter.requests).toHaveLength(1)
+  })
+
+  it.each([true, false])('blocks a retry after a committed inbox append while admission evidence is unavailable (read succeeds: %s)', async (readSucceeds) => {
+    const f = await runtime()
+    const { session, agent } = await f.create()
+    const originalRead = agent.session.readEvents.bind(agent.session)
+    const releaseRead = Promise.withResolvers<void>()
+    const read = vi.spyOn(agent.session, 'readEvents').mockImplementationOnce(async (...range) => {
+      await releaseRead.promise
+      if (!readSucceeds) throw new Error('synthetic admission evidence failure')
+      return originalRead(...range)
+    })
+    const rejectNotification = f.ctx.on('internal/dispatch', (_mode, name) => {
+      if (name === 'agent/inbox/inserted') throw new Error('synthetic postcommit dispatch failure')
+    })
+    try {
+      expect(() => session.prompt('uncertain', 'One question')).toThrow()
+      expect(agent.inbox.nextTurn).toHaveLength(1)
+      expect(() => session.prompt('uncertain', 'One question')).toThrow(/admission.*confirmed/u)
+      expect(read).toHaveBeenCalledOnce()
+    } finally {
+      releaseRead.resolve()
+      await rejectNotification()
+    }
+
+    if (readSucceeds) {
+      await read.mock.results[0]?.value
+      expect(session.prompt('uncertain', 'One question')).toEqual({ id: 'uncertain', duplicate: true })
+    } else {
+      await expect(read.mock.results[0]?.value).rejects.toThrow('synthetic admission evidence failure')
+      expect(() => session.prompt('uncertain', 'One question')).toThrow(/admission.*confirmed/u)
+    }
+    expect(() => session.prompt('uncertain', 'Different question')).toThrow(/different content/u)
+    expect(agent.inbox.nextTurn).toHaveLength(1)
+    expect(f.adapter.requests).toEqual([])
+  })
 })
 
 const protocol = 'indus-orbit.owned-runtime.v1'

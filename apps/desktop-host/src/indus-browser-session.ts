@@ -125,7 +125,7 @@ function reportCleanupFailure(ctx: Context, failures: unknown[]): void {
  */
 export class OwnedBrowserSession {
   readonly #authority: OwnedBrowserPolicy
-  readonly #receipts = new Map<string, string>()
+  readonly #receipts = new Map<string, { readonly digest: string; admitted: boolean }>()
   readonly #release: Array<() => void | Promise<void>> = []
   #agent: Agent | undefined
   #handle: AgentHandle | undefined
@@ -280,6 +280,7 @@ export class OwnedBrowserSession {
    * @param id - opaque browser request identity, unique within this session.
    * @param text - user text; transport validates its JSON fields before calling.
    * @returns whether this exact prompt was already admitted; no per-message completion is implied.
+   * @throws when admission fails or remains unconfirmed. An unconfirmed ID stays reserved until the Session log settles it.
    */
   prompt(id: string, text: string): { readonly id: string; readonly duplicate: boolean } {
     const agent = this.#authority.requireAgent(this.#agent)
@@ -289,12 +290,32 @@ export class OwnedBrowserSession {
     const digest = createHash('sha256').update(text).digest('hex')
     const previous = this.#receipts.get(id)
     if (previous !== undefined) {
-      if (previous !== digest) throw new BrowserPolicyFailure('invalid_arguments', 'Prompt identity was already used for different content')
+      if (previous.digest !== digest) throw new BrowserPolicyFailure('invalid_arguments', 'Prompt identity was already used for different content')
+      if (!previous.admitted) throw new BrowserPolicyFailure('invalid_arguments', 'Owned prompt admission could not be confirmed')
       return Object.freeze({ id, duplicate: true })
     }
     if (this.#receipts.size >= 256) throw new BrowserPolicyFailure('invalid_arguments', 'Owned prompt receipt limit reached')
-    this.#receipts.set(id, digest)
-    agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const start = agent.session.seq
+    const receipt = { digest, admitted: false }
+    this.#receipts.set(id, receipt)
+    try {
+      agent.followup(message)
+    } catch (error) {
+      const end = agent.session.seq
+      if (start === end) {
+        this.#receipts.delete(id)
+      } else {
+        // Inbox notification or driver startup can fail after the Session commits the prompt.
+        void agent.session.readEvents(start, end).then(events => {
+          receipt.admitted = events.some(event => event.type === 'agent/inbox/spliced'
+            && event.data.inserted.some(inserted => inserted.id === message.id))
+          if (!receipt.admitted) this.#receipts.delete(id)
+        }, (_readFailure: unknown) => { /* Keep the ID reserved without issuing a receipt. */ })
+      }
+      throw error
+    }
+    receipt.admitted = true
     return Object.freeze({ id, duplicate: false })
   }
 
