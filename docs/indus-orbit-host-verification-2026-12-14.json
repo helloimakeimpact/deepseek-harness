@@ -1,7 +1,7 @@
 {
   "scope": "Local Apple Silicon development Host with disposable identity and synthetic model broker",
-  "source": "d0f5507b41fe7c3fb62270924ee8b46a9d97a708",
-  "upstream": "5cbf6b8d614020bb10f4c1343b0f26c61a40767f",
+  "source": "Parent of the commit adding this receipt on codex/io-h-upstream-20261214",
+  "upstream": "DeepSeek Harness 0.3.0-rc.2",
   "node": "24.22.3",
   "verificationScript": "scripts/verify-indus-desktop-host.ts",
   "receipt": {

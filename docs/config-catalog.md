@@ -944,6 +944,10 @@ export interface OfficeLimits {
 export interface ExcelLimits {
   /** Maximum source file bytes. */
   maxBytes: number
+  /** Maximum ZIP entries admitted to one XLSX preview. */
+  maxArchiveEntries: number
+  /** Maximum combined decoded ZIP entry bytes in one XLSX preview. */
+  maxUncompressedBytes: number
   /** Maximum combined rectangular cell area across worksheets. */
   maxCells: number
   /** Maximum parser Worker lifetime in milliseconds. */
