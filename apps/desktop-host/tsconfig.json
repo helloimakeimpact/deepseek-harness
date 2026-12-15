@@ -8,6 +8,12 @@
     "src"
   ],
   "references": [
+    { "path": "../../packages/session/session-projection" },
+    { "path": "../../packages/core/tool-registry-native" },
+    { "path": "../../packages/core/system-prompt" },
+    { "path": "../../packages/core/session-store" },
+    { "path": "../../packages/core/session-data" },
+    { "path": "../../packages/core/agent-loop" },
     { "path": "../../packages/llm/llm" },
     { "path": "../../packages/llm/llm-pi-ai" },
     { "path": "../../packages/core/tools" },

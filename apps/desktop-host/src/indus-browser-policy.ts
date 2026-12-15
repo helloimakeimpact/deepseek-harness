@@ -64,6 +64,15 @@ const EFFECTS: Readonly<Record<BrowserExecutionMode, readonly BrowserToolEffect[
 })
 const TOOL_EFFECTS: readonly BrowserToolEffect[] = [...EFFECTS.run, 'network']
 
+/** Restrict tool declarations to the same effects that the final dispatch guard permits.
+ * @param mode - locally approved mode.
+ * @param effect - trusted native classification.
+ * @returns true for permitted effects only. Individual action approval still applies.
+ */
+export function permitsBrowserEffect(mode: BrowserExecutionMode, effect: BrowserToolEffect): boolean {
+  return EFFECTS[mode].includes(effect)
+}
+
 function canonical(value: unknown, depth = 0): string {
   if (depth > 20) throw new BrowserPolicyFailure('invalid_arguments', 'Invalid tool arguments')
   if (value === null || typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value)
@@ -95,7 +104,11 @@ function sessionIdentity(value: unknown): string {
   return value
 }
 
-function policySnapshot(input: unknown): Readonly<BrowserSessionPolicy> {
+/** Validate and detach native approval before any workspace transfer or tool registration.
+ * @param input - local identity and folder approval, never browser command data.
+ * @returns immutable session policy.
+ */
+export function parseBrowserSessionPolicy(input: unknown): Readonly<BrowserSessionPolicy> {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new BrowserPolicyFailure('invalid_policy', 'Invalid browser session policy')
   const raw = input as Record<string, unknown>
   if (raw.protocol !== 'indus-orbit.owned-runtime.v1' || raw.engine !== 'io-h'
@@ -148,7 +161,7 @@ export class OwnedBrowserPolicy {
     monotonicNow?: () => number
     wallNow?: () => number
   } = {}) {
-    this.#policy = policySnapshot(policy)
+    this.#policy = parseBrowserSessionPolicy(policy)
     this.#policyDigest = createHash('sha256').update(canonical(this.#policy)).digest('hex')
     if (rules.length > 128) throw new BrowserPolicyFailure('invalid_inventory', 'Too many browser tools')
     for (const rule of rules) {
@@ -276,7 +289,7 @@ export class OwnedBrowserPolicy {
     const agent = input.agent === undefined ? undefined : this.#agents.get(input.agent)
     if (!agent || input.signal.aborted) return 'No live owned Agent authorizes this call.'
     const effect = this.#rules.get(input.name)
-    if (effect === undefined || !EFFECTS[agent.mode].includes(effect)) return 'This mode does not permit this tool.'
+    if (effect === undefined || !permitsBrowserEffect(agent.mode, effect)) return 'This mode does not permit this tool.'
     if (typeof input.callId !== 'string' || input.callId.length === 0 || input.callId.length > 160) return 'Invalid tool identity.'
     return undefined
   }

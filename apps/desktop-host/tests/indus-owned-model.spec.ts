@@ -46,6 +46,15 @@ describe('owned native model resource', () => {
     await expect(fetch(`${connection.baseURL}/models`, { headers: { authorization: `Bearer ${connection.capability}` } })).rejects.toThrow()
   })
 
+  it.each([[], [{ id: 'io/latest-affordable' }], [...catalog.data, ...catalog.data], [{ id: 'x'.repeat(4096) }, ...catalog.data]])(
+    'refuses a missing, ambiguous or oversized primary catalog %#', async (...data) => {
+      const f = await identity()
+      f.fetcher.mockResolvedValue(Response.json({ object: 'list', data }, { headers: {
+        'x-io-harness-user': userId, 'x-io-harness-workspace': workspaceId,
+      } }))
+      await expect(startOwnedIndusModelBroker(f.auth, owner, policy, new AbortController().signal)).rejects.toThrow('pinned I/O')
+    })
+
   it('refuses a legacy global connection and malformed owner IPC', () => {
     const base = { baseURL: 'http://127.0.0.1:43199/v1', capability: randomBytes(32).toString('base64url') }
     expect(() => ownedIndusModelLease(base, new AbortController().signal, () => Promise.resolve())).toThrow('pinned')
@@ -127,5 +136,70 @@ describe('owned native model resource', () => {
     await closing
     await body
     expect(stopped).toBe(true)
+  })
+})
+
+describe('single-use browser approval', () => {
+  async function offer() {
+    const { offerBrowserLaunch } = await import('../../desktop/src/indus-runtime-handoff.ts')
+    const f = await identity()
+    const launch = vi.fn(async (): Promise<never> => { throw new Error('unexpected launch') })
+    const ticket = await offerBrowserLaunch({ auth: f.auth, approved: { ...owner, mode: 'plan', canonicalRoot: '/approved' },
+      policy, signal: new AbortController().signal, launch })
+    onTestFinished(() => ticket.close())
+    const address = ticket.launcherOrigin + '/owned-runtime/v1/connect'
+    const origin = 'https://indusorbit.com'
+    const post = (extra = {}, source = origin) => fetch(address, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: source },
+      body: JSON.stringify({ protocol: 'indus-orbit.owned-runtime.v1', ...owner, mode: 'plan', code: ticket.code,
+        proof: 'a'.repeat(43), ...extra }),
+    })
+    return { ...f, launch, ticket, address, origin, post }
+  }
+
+  it('rejects unrelated origins, accounts, modes and extra fields before any server or model access', async () => {
+    const f = await offer()
+    const preflight = await fetch(f.address, { method: 'OPTIONS', headers: {
+      origin: f.origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type',
+    } })
+    expect(preflight.status).toBe(204)
+    expect(preflight.headers.get('access-control-allow-origin')).toBe(f.origin)
+    expect((await f.post({}, 'https://example.invalid')).status).toBe(403)
+    for (const extra of [{ mode: 'run' }, { userId: workspaceId }, { workspaceId: userId }, { code: 'b'.repeat(43) },
+      { proof: 'invalid' }, { secret: 'extra' }]) expect((await f.post(extra)).status).toBe(403)
+    expect(f.fetcher).not.toHaveBeenCalled()
+    await f.auth.signOut()
+    await f.ticket.close()
+    expect(f.ticket.signal.aborted).toBe(true)
+    await expect(f.post()).rejects.toThrow()
+    expect(f.launch).not.toHaveBeenCalled()
+  })
+
+  it('burns a matching code before awaiting proof and never forwards the raw code', async () => {
+    const f = await offer()
+    const answer = Promise.withResolvers<Response>()
+    const called = Promise.withResolvers<undefined>()
+    f.fetcher.mockImplementationOnce(() => { called.resolve(undefined); return answer.promise })
+    const first = f.post().catch(() => undefined)
+    await called.promise
+    try {
+      expect((await f.post()).status).toBe(403)
+      expect(f.fetcher).toHaveBeenCalledOnce()
+      expect(JSON.stringify(f.fetcher.mock.calls)).not.toContain(f.ticket.code)
+      expect(urlOf(f.fetcher.mock.calls[0]?.[0])).toBe('https://jpwvgpnbkrktipwhvqss.supabase.co/functions/v1/io-runtime-proof')
+    } finally {
+      answer.resolve(new Response(null, { status: 403 }))
+      await first
+      await f.ticket.close()
+    }
+    expect(f.launch).not.toHaveBeenCalled()
+    expect(f.fetcher).toHaveBeenCalledOnce()
+  })
+
+  it('denies a suspended computer returning with an expired code before fetching proof', async () => {
+    const f = await offer()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+    try { expect((await f.post()).status).toBe(403) } finally { clock.mockRestore() }
+    expect(f.fetcher).not.toHaveBeenCalled()
   })
 })

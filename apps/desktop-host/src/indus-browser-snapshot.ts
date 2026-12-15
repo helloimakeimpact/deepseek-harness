@@ -47,6 +47,8 @@ export interface OwnedBrowserSnapshotContents {
 
 /** Private host staging directory and the exact bytes authorized for transfer. */
 export interface OwnedBrowserSnapshot extends OwnedBrowserSnapshotContents {
+  /** Native source binding for launch. Unbound snapshots are for transport-only consumers. */
+  readonly source?: OwnedBrowserFiles['policy']
   /**
    * Send the snapshot once over a private native-to-guest stream and remove the host copy.
    * The frame contains a four-byte big-endian manifest length, UTF-8 JSON manifest,
@@ -146,6 +148,13 @@ function selectedPaths(paths: readonly string[]): string[] {
     }
   }
   return [...paths].sort()
+}
+
+/** Check a guest tool path against the same relative-path rules as incoming files.
+ * @param path - untrusted guest-relative path.
+ */
+export function validateOwnedBrowserPath(path: string): void {
+  selectedPaths([path])
 }
 
 function invalidSnapshot(options?: ErrorOptions): OwnedBrowserSnapshotFailure {
@@ -293,11 +302,14 @@ export async function importOwnedBrowserSnapshot(source: Readable, guestDirector
  * @param signal - native owner cancellation, honored before transfer is published.
  * @returns private staging directory and immutable digests; the owner closes it after transfer.
  */
-export async function stageOwnedBrowserSnapshot(workspace: Pick<OwnedBrowserFiles, 'read'>,
+export async function stageOwnedBrowserSnapshot(workspace: Pick<OwnedBrowserFiles, 'read'> & Partial<Pick<OwnedBrowserFiles, 'policy'>>,
   paths: readonly string[], maxBytes: number, signal: AbortSignal): Promise<OwnedBrowserSnapshot> {
   signal.throwIfAborted()
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_SNAPSHOT_BYTES)
     throw new Error('Invalid workspace snapshot size allowance')
+  const source = workspace.policy === undefined ? undefined : Object.freeze({
+    canonicalRoot: workspace.policy.canonicalRoot, mode: workspace.policy.mode,
+  })
   const selected = selectedPaths(paths)
   const directory = await mkdtemp(join(tmpdir(), 'io-h-owned-workspace-'))
   let removal: Promise<void> | undefined
@@ -331,6 +343,7 @@ export async function stageOwnedBrowserSnapshot(workspace: Pick<OwnedBrowserFile
   let closing: Promise<void> | undefined
   return Object.freeze({
     directory, files, totalBytes, manifestSha256: digest.toString('hex'),
+    ...source === undefined ? {} : { source },
     async transfer(destination: Writable, transferSignal: AbortSignal): Promise<void> {
       if (active !== undefined || closing !== undefined)
         throw new OwnedBrowserSnapshotFailure('transfer_consumed', 'Workspace snapshot transfer is already consumed')

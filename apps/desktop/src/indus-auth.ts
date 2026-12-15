@@ -449,6 +449,34 @@ export class IndusAuth {
     return Object.freeze(transport)
   }
 
+  /** Verify a web session with the *same* active native OAuth account and workspace.
+   * @param owner - signed-in account and approved workspace, supplied only by the main process.
+   * @param input - short-lived proof and digest. The launch code stays local.
+   * @param signal - launch cancellation.
+   */
+  async verifyBrowserProof(owner: IndusModelOwner,
+    input: { challenge: string; mode: string; proof: string }, signal: AbortSignal): Promise<void> {
+    const { userId, workspaceId } = owner
+    const { challenge, mode, proof } = input
+    const token = this.#accessToken
+    const lifetime = AbortSignal.any([signal, this.#request.signal, AbortSignal.timeout(10_000)])
+    lifetime.throwIfAborted()
+    if (this.#disposed || this.#state !== 'signed-in' || this.#identity?.id !== userId
+      || token === undefined || Date.now() >= this.#accessExpiresAt
+      || !/^[a-f0-9]{64}$/u.test(challenge) || !/^[A-Za-z0-9_-]{43}$/u.test(proof)
+      || !['observe', 'plan', 'build', 'run'].includes(mode)) throw new Error('Invalid browser approval')
+    const response = await this.#fetch(new URL('io-runtime-proof', MODEL_ENDPOINT).href, {
+      method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal: lifetime,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json',
+        'x-io-harness-user': userId, 'x-io-harness-workspace': workspaceId },
+      body: JSON.stringify({ challenge, mode, workspaceId, proof }),
+    })
+    await response.body?.cancel()
+    lifetime.throwIfAborted()
+    if (response.status !== 204 || this.#identity?.id !== userId || Date.now() >= this.#accessExpiresAt)
+      throw new Error('Indus Orbit could not verify browser approval')
+  }
+
   async #modelRequest(path: '/v1/models' | '/v1/chat/completions', body: string | undefined,
     signal: AbortSignal, requestId?: string, owner?: IndusModelOwner): Promise<Response> {
     signal.throwIfAborted()
