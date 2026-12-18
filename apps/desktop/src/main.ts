@@ -1,5 +1,6 @@
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
+import { browserLauncher } from './indus-browser-launcher.ts'
 import { installFileActions } from './file-actions.ts'
 import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
@@ -406,6 +407,15 @@ async function main(): Promise<void> {
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
   const resources = runtimeResources()
+  const browser = indusIdentity && process.platform === 'darwin' && process.arch === 'arm64'
+    && process.env.IO_H_BROWSER_PREVIEW === '1'
+    ? browserLauncher(indusIdentity, { ...resources, version: app.getVersion(),
+      helperExecutable: join(process.resourcesPath, 'runtime', 'io-guest-files') }, /^hi(?:-|$)/iu.test(app.getLocale()))
+    : undefined
+  if (browser) {
+    powerMonitor.on('lock-screen', () => { void browser.close() })
+    powerMonitor.on('suspend', () => { void browser.close() })
+  }
   const paths = resolveDesktopPaths()
   const development = !app.isPackaged
   const primaryRuntime = development
@@ -736,7 +746,7 @@ async function main(): Promise<void> {
   }
   stopForRecovery = async () => {
     const reports = stopOperationReports()
-    try { await backend.close() }
+    try { await Promise.all([browser?.close(), backend.close()]) }
     finally { await Promise.all([operationJournal?.drain(500), reports]) }
   }
 
@@ -1324,6 +1334,10 @@ async function main(): Promise<void> {
       { role: 'unhide', label: currentDesktopLocale().messages.showAllApplications }, { type: 'separator' }]
     : []
   const applicationItems = (): MenuItemConstructorOptions[] => [
+    ...browser === undefined ? [] : [
+      { label: browser.title, click: () => { if (!shuttingDown && !isMandatory()) browser.start() } },
+      { label: browser.stopTitle, click: () => { void browser.close() } },
+    ],
     ...indusIdentity === undefined ? [] : [{ label: indusAuthCopy(app.getLocale()).credits, click: () => { void shell.openExternal('https://indusorbit.com/io?view=overview').catch((error: unknown) => { reportFatal(error, 'main') }) } }],
     ...indusIdentity === undefined ? [] : [{ label: indusAuthCopy(app.getLocale()).signOut, click: () => { void indusIdentity.signOut().catch((error: unknown) => { reportFatal(error, 'main') }) } }],
     // Windows has no system About panel; Electron's fallback is a plain
@@ -1654,7 +1668,8 @@ async function main(): Promise<void> {
     updateSchedule.dispose()
     updateDialog.dispose()
     mandatoryUI?.dispose()
-    void Promise.all([stopOperationReports(), Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
+    void Promise.all([browser?.close() ?? Promise.resolve(), stopOperationReports(),
+      Promise.resolve(mandatoryPolicy?.dispose()).then(() => policyAuth?.dispose()),
       backend.close().then(async () => { await operationJournal?.drain(500) }, async (error: unknown) => {
         await operationJournal?.drain(500)
         throw error

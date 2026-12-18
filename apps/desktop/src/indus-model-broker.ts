@@ -20,6 +20,45 @@ export interface IndusModelBrokerPolicy {
 
 type ModelOperation = '/v1/models' | '/v1/chat/completions'
 
+// The I/O chat protocol bounds each text part in UTF-16 units. pi-ai emits
+// system, assistant and tool text as single strings, even for 64 KiB guest reads.
+function textParts(value: string) {
+  const parts: { type: 'text'; text: string }[] = []
+  let offset = 0
+  while (offset < value.length) {
+    const remaining = value.length - offset
+    // Balance parts so a trailing newline doesn't become a blank final part.
+    let end = offset + Math.ceil(remaining / Math.ceil(remaining / 8_000))
+    if (end < value.length && /[\uD800-\uDBFF]/u.test(value.charAt(end - 1))) end--
+    const text = value.slice(offset, end)
+    if (!text.trim() || parts.length === 16) return undefined
+    parts.push({ type: 'text', text })
+    offset = end
+  }
+  return parts
+}
+
+/** Preserve message order, roles and tool IDs. Never discard history to make a request fit. */
+function fitChatBody(body: string): string | undefined {
+  const request: unknown = JSON.parse(body)
+  if (!request || typeof request !== 'object' || !('messages' in request) || !Array.isArray(request.messages)) return body
+  const messages: unknown[] = request.messages
+  if (messages.length > 32) return undefined
+  let changed = false
+  for (const message of messages) {
+    if (!message || typeof message !== 'object' || !('role' in message) || !('content' in message)
+      || (message.role !== 'system' && message.role !== 'assistant' && message.role !== 'tool')
+      || typeof message.content !== 'string' || message.content.length <= 8_000) continue
+    const parts = textParts(message.content)
+    if (!parts) return undefined
+    message.content = parts
+    changed = true
+  }
+  if (JSON.stringify(messages).length > 96_000) return undefined
+  if (changed) return JSON.stringify(request)
+  return body
+}
+
 /** Owns one loopback listener, its capability and all in-flight model requests. */
 export class IndusModelBroker {
   readonly #server = createServer((request, response) => {
@@ -133,7 +172,19 @@ export class IndusModelBroker {
       chunks.push(part)
     }
     if (signal.aborted) return
-    const body = path === '/v1/models' ? undefined : Buffer.concat(chunks).toString('utf8')
+    let body: string | undefined
+    if (path === '/v1/chat/completions') {
+      try {
+        body = fitChatBody(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)))
+      } catch (_invalidChatBody) {
+        this.#error(response, 400, 'Invalid I/O chat request.')
+        return
+      }
+      if (body === undefined || Buffer.byteLength(body) > this.policy.requestBytes) {
+        this.#error(response, 413, 'I/O chat exceeds the conversation limit. Reduce tool output or start a shorter conversation.')
+        return
+      }
+    }
     // Every HTTP attempt is unique. Neither this proxy nor its SDK may replay an unknown paid outcome.
     const requestId = body === undefined ? undefined : randomBytes(24).toString('base64url')
     const upstream = await this.forward(path, body, signal, requestId)

@@ -10,6 +10,7 @@ import extractZip from 'extract-zip'
 import { readPrimaryRuntime } from '../../../packages/skill/tool-workspace-dependencies/src/index.ts'
 import { desktopTargetPlatform, preparedElectronExecutable, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { packagingStep } from './packaging-step.mjs'
+import { desktopPackagingProduct } from './desktop-product-profile.mjs'
 import { preparePrimaryRuntime } from './prepare-primary-runtime.ts'
 import { prepareDesktopCli } from './prepare-cli.ts'
 import { prepareCommandLink } from './prepare-command-link.ts'
@@ -43,6 +44,11 @@ function prepareCli({ platform, arch }: DesktopTarget): void {
       '-c', 'Print LSMinimumSystemVersion', join(BUILD_PATHS.electron, 'Electron.app', 'Contents', 'Info.plist'),
     ], { encoding: 'utf8' }).trim()
     prepareCommandLink(cli, arch, minimumVersion)
+    if (arch === 'arm64' && desktopPackagingProduct(process.env).profile === 'indus-orbit') {
+      execFileSync('/usr/bin/clang', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-O2', '-arch', 'arm64',
+        '-mmacosx-version-min=' + minimumVersion,
+        join(import.meta.dirname, '../../desktop-host/native/indus-browser-files.c'), '-o', join(RUNTIME_ROOT, 'io-guest-files')])
+    }
   }
   cpSync(join(import.meta.dirname, '..', 'lib', 'command-manager-entry.js'), join(cli, 'command-manager.js'))
   cpSync(join(import.meta.dirname, 'command-path.ps1'), join(cli, 'command-path.ps1'))

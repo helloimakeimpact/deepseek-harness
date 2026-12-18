@@ -136,6 +136,7 @@ export async function startOwnedBrowserRuntime(options: OwnedBrowserRuntimeOptio
       signal: active.signal,
       status: () => active.status(),
       close: listening.close,
+      retiring: listening.retiring,
       handoff() {
         if (delivered) throw new BrowserPolicyFailure('approval_denied', 'The browser launch was already delivered')
         const handoff = launcher.handoff()

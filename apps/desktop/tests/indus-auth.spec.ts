@@ -380,6 +380,25 @@ describe('owned native model transport', () => {
     headers: { 'x-io-harness-user': user, 'x-io-harness-workspace': workspace },
   })
 
+  it('discovers the grant through the pinned native service and rejects invalid or stale owners', async () => {
+    const f = await signedIn()
+    const cancel = new AbortController()
+    f.fetcher.mockResolvedValueOnce(Response.json({ userId, workspaceId }))
+    await expect(f.auth.browserWorkspace(cancel.signal)).resolves.toEqual({ userId, workspaceId })
+    expect(f.fetcher).toHaveBeenCalledWith('https://jpwvgpnbkrktipwhvqss.supabase.co/functions/v1/io-runtime-proof',
+      expect.objectContaining({ body: JSON.stringify({ operation: 'workspace' }), credentials: 'omit', redirect: 'error' }))
+    for (const data of [{ userId: workspaceId, workspaceId }, { userId, workspaceId: '*' }]) {
+      f.fetcher.mockResolvedValueOnce(Response.json(data))
+      await expect(f.auth.browserWorkspace(cancel.signal)).rejects.toThrow()
+    }
+    const pending = Promise.withResolvers<Response>()
+    f.fetcher.mockReturnValueOnce(pending.promise)
+    const discovery = f.auth.browserWorkspace(cancel.signal)
+    cancel.abort()
+    pending.resolve(Response.json({ userId, workspaceId }))
+    await expect(discovery).rejects.toThrow()
+  })
+
   it('cannot replace a live account by restoring storage while a pinned response is pending', async () => {
     const f = await signedIn()
     const release = Promise.withResolvers<Response>()

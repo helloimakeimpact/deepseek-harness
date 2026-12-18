@@ -120,6 +120,31 @@ describe('Indus Orbit private model broker', () => {
     await expect(oversized).rejects.toThrow()
   })
 
+  it('checks the encoded request and total history again after splitting long text', async () => {
+    const forward = vi.fn<Forward>(async () => Response.json({}))
+    const body = (text: string) => JSON.stringify({ messages: [{ role: 'tool', tool_call_id: 'read', content: text }] })
+    const long = body('x'.repeat(8001))
+    const broker = new IndusModelBroker(forward, { ...policy, requestBytes: Buffer.byteLength(long) })
+    onTestFinished(() => broker.close())
+    const large = new IndusModelBroker(forward, { ...policy, requestBytes: 1024 * 1024 })
+    onTestFinished(() => large.close())
+    async function send(target: IndusModelBroker, request: string) {
+      const { baseURL, capability } = await target.start()
+      const response = await fetch(baseURL + '/chat/completions', {
+        method: 'POST', body: request, headers: { authorization: 'Bearer ' + capability, 'content-type': 'application/json' },
+      })
+      await response.text()
+      return response.status
+    }
+    expect(await send(broker, long)).toBe(413)
+    expect(await send(large, body('x'.repeat(95_900)))).toBe(413)
+    expect(await send(large, body('x'.repeat(128_001)))).toBe(413)
+    expect(await send(large, '{')).toBe(400)
+    expect(forward).not.toHaveBeenCalled()
+    expect(await send(large, body('x'.repeat(64 * 1024)))).toBe(200)
+    expect(forward).toHaveBeenCalledOnce()
+  })
+
   it('aborts active forwarding and waits for quiescence on close', async () => {
     let started!: () => void
     const entered = new Promise<void>((resolve) => { started = resolve })

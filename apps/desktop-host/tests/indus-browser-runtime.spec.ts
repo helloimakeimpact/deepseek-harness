@@ -6,12 +6,21 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { createOwnedBrowserWorker } from '../src/indus-browser-worker.ts'
+import * as localGuest from '../src/indus-browser-local-guest.ts'
 import { createOwnedBrowserContext } from '../src/indus-browser-context.ts'
 import { IndusModelBroker } from '../../desktop/src/indus-model-broker.ts'
 import { receiveOwnedGuestSnapshot, type OwnedGuestAction } from '../src/indus-browser-guest.ts'
 import { startOwnedBrowserRuntime, type OwnedBrowserRuntimeOptions } from '../src/indus-browser-runtime.ts'
 import type { BrowserExecutionMode, BrowserSessionPolicy } from '../src/indus-browser-policy.ts'
 import { stageOwnedBrowserSnapshot } from '../src/indus-browser-snapshot.ts'
+
+const fileAccess = vi.hoisted(() => ({
+  open: vi.fn(),
+  read: vi.fn(async () => Buffer.from('selected')),
+  close: vi.fn(async () => {}),
+}))
+vi.mock('../src/indus-browser-files.ts', () => ({ OwnedBrowserFiles: { open: fileAccess.open } }))
 
 const actions = {
   observe: { name: 'read_file', path: 'input' },
@@ -309,3 +318,82 @@ it.runIf(process.env.IO_TEST_LOCAL_GUEST === '1')('joins cancellation of a live 
   expect(await ended).toBe('interrupted')
   expect(await list()).not.toContain(id)
 }, 30_000)
+
+async function workerFixture() {
+  const f = await fixture('build')
+  fileAccess.open.mockResolvedValue(fileAccess)
+  const launch = vi.spyOn(localGuest, 'createLocalBrowserGuest').mockResolvedValue({ ...f.guest, imageSha256: localGuest.localGuestImage })
+  onTestFinished(() => launch.mockRestore())
+  type Reply = Parameters<Parameters<typeof createOwnedBrowserWorker>[0]>[0]
+  const messages: Reply[] = []
+  const worker = createOwnedBrowserWorker(message => messages.push(message))
+  onTestFinished(async () => {
+    worker.disconnect()
+    await worker.done
+  })
+  const start = { type: 'start', helperExecutable: '/private/helper', paths: ['input'], policy: f.policy }
+  const admit = { type: 'launch', manifestSha256: f.snapshot.manifestSha256, connection: f.broker.connection }
+  async function next<T extends Reply['type']>(type: T) {
+    return vi.waitFor(() => {
+      const message = messages.find((reply): reply is Extract<Reply, { type: T }> => reply.type === type)
+      if (message === undefined) throw new Error('Waiting for ' + type)
+      return message
+    }, { interval: 5, timeout: 2500 })
+  }
+  async function stage() {
+    worker.receive(start)
+    const manifest = await next('manifest')
+    expect(manifest).toEqual({ type: 'manifest', files: f.snapshot.files, totalBytes: 8, manifestSha256: admit.manifestSha256 })
+    expect(fileAccess.open).toHaveBeenLastCalledWith({ canonicalRoot: f.policy.canonicalRoot, mode: 'observe' },
+      expect.objectContaining({ helperExecutable: start.helperExecutable }), expect.any(AbortSignal))
+    expect(launch).not.toHaveBeenCalled()
+  }
+  return { ...f, worker, start, admit, launch, stage, next, messages }
+}
+
+it.each(['owner', 'digest', 'extra', 'stop', 'disconnect'] as const)('withholds selected files on %s before guest launch', async (fault) => {
+  const { worker, stage, admit, launch, messages } = await workerFixture()
+  await stage()
+  if (fault === 'owner') admit.connection.owner.userId = randomUUID()
+  if (fault === 'digest') admit.manifestSha256 = 'f'.repeat(64)
+  if (fault === 'extra') Object.assign(admit, { model: 'different' })
+  if (fault === 'stop') worker.receive({ type: 'stop' })
+  else if (fault === 'disconnect') worker.disconnect()
+  else worker.receive(admit)
+  expect(await worker.done).toBe(fault === 'stop')
+  expect(launch).not.toHaveBeenCalled()
+  if (fault !== 'disconnect') expect(messages.at(-1)).toMatchObject({ type: 'stopped', ok: fault === 'stop' })
+})
+
+it.each(['allow', 'wrong-digest', 'pending-stop', 'broker-failure'] as const)('binds native decisions and joins the private broker on %s', async (fault) => {
+  const { policy, worker, stage, admit, next, guest, messages, broker } = await workerFixture()
+  await stage()
+  worker.receive(admit)
+  const { handoff } = await next('ready')
+  expect(JSON.stringify(handoff)).not.toContain(admit.connection.capability)
+  const prompt = await fetch(handoff.runtimeOrigin + '/owned-runtime/v1/command', {
+    method: 'POST', headers: { origin: policy.applicationOrigin, authorization: handoff.capability.authorization, 'content-type': 'application/json' },
+    body: JSON.stringify({ protocol: policy.protocol, type: 'prompt', id: 'turn', text: 'Use the tool' }),
+  })
+  expect(prompt.status).toBe(200)
+  await prompt.body?.cancel()
+  const approval = await next('approval')
+  expect(approval).toMatchObject({ tool: 'write_file', arguments: { path: 'output', content: 'example' } })
+  expect(guest.execute).not.toHaveBeenCalled()
+  if (fault !== 'pending-stop') {
+    worker.receive({ type: 'decision', id: approval.id, digest: fault === 'wrong-digest' ? '0'.repeat(64) : approval.digest, approved: true })
+    await vi.waitFor(() => expect(messages).toContainEqual({ type: 'result', tool: 'assistant', arguments: {}, output: 'complete' }))
+  }
+  if (fault === 'allow' || fault === 'broker-failure') {
+    expect(guest.execute).toHaveBeenCalledExactlyOnceWith(actions.build, expect.any(AbortSignal))
+    expect(messages).toContainEqual({ type: 'result', tool: 'write_file', arguments: approval.arguments, output: 'selected' })
+  } else expect(guest.execute).not.toHaveBeenCalled()
+  worker.receive({ type: 'stop' })
+  await next('closeBroker')
+  expect(messages.some(message => message.type === 'stopped')).toBe(false)
+  await broker.close()
+  worker.receive({ type: 'brokerClosed', ok: fault !== 'broker-failure' })
+  expect(await worker.done).toBe(fault !== 'broker-failure')
+  expect(guest.close).toHaveBeenCalledOnce()
+  expect(messages.at(-1)).toMatchObject({ type: 'stopped', ok: fault !== 'broker-failure' })
+})

@@ -15,6 +15,7 @@
   "files": [
     "lib/index.js",
     "lib/cli.js",
+    "lib/indus-browser-worker.js",
     "cordis.patch.yml",
     "indus-orbit.patch.yml"
   ],

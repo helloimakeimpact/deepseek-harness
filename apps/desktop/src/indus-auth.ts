@@ -169,7 +169,10 @@ export class IndusAuth {
       await response.body?.cancel()
       throw new Error('Indus Orbit authentication request failed')
     }
-    const reader = response.body.getReader()
+    return this.#readObject(response.body)
+  }
+  async #readObject(body: ReadableStream<Uint8Array>): Promise<Record<string, unknown>> {
+    const reader = body.getReader()
     const chunks: Uint8Array[] = []
     let bytes = 0
     try {
@@ -447,6 +450,34 @@ export class IndusAuth {
       },
     }
     return Object.freeze(transport)
+  }
+
+  /** Resolve the existing credit grant through the authenticated native channel.
+   * @param signal - native owner cancellation.
+   * @returns verified owner for display and subsequent proof verification.
+   */
+  async browserWorkspace(signal: AbortSignal): Promise<IndusModelOwner> {
+    const token = this.#accessToken
+    const userId = this.#identity?.id
+    const lifetime = AbortSignal.any([signal, this.#request.signal, AbortSignal.timeout(10_000)])
+    lifetime.throwIfAborted()
+    if (this.#disposed || this.#state !== 'signed-in' || userId === undefined || token === undefined
+      || Date.now() >= this.#accessExpiresAt) throw new Error('Sign in to Indus Orbit first')
+    const response = await this.#fetch(new URL('io-runtime-proof', MODEL_ENDPOINT).href, {
+      method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal: lifetime,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ operation: 'workspace' }),
+    })
+    if (response.status !== 200 || !response.body || response.headers.get('content-type')?.split(';')[0] !== 'application/json') {
+      await response.body?.cancel()
+      throw new Error('No verified browser workspace')
+    }
+    const result = await this.#readObject(response.body)
+    lifetime.throwIfAborted()
+    if (this.#identity?.id !== userId || Date.now() >= this.#accessExpiresAt || result.userId !== userId
+      || typeof result.workspaceId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(result.workspaceId))
+      throw new Error('Invalid browser workspace')
+    return Object.freeze({ userId, workspaceId: result.workspaceId })
   }
 
   /** Verify a web session with the *same* active native OAuth account and workspace.

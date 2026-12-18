@@ -72,6 +72,8 @@ function allowPreflight(request: IncomingMessage, response: ServerResponse): voi
 /** One HTTP carrier and its owned native session. */
 export interface OwnedBrowserCommandServer {
   readonly origin: string
+  /** Resolves on owner shutdown or expiry of the terminal status window. Join close for the outcome. */
+  readonly retiring: Promise<void>
   /** Close admission, sockets and the associated session. */
   close(reason: BrowserSessionEndReason): Promise<void>
 }
@@ -82,6 +84,7 @@ export interface OwnedBrowserCommandServer {
  */
 export async function listenOwnedBrowserCommands(launcher: OwnedBrowserLauncher): Promise<OwnedBrowserCommandServer> {
   const { applicationOrigin } = launcher.capability()
+  const retirement = Promise.withResolvers<void>()
   let host = ''
   let closing: Promise<void> | undefined
   let retiring: ReturnType<typeof setTimeout> | undefined
@@ -120,6 +123,7 @@ export async function listenOwnedBrowserCommands(launcher: OwnedBrowserLauncher)
   }
 
   function close(reason: BrowserSessionEndReason): Promise<void> {
+    retirement.resolve()
     return closing ??= (async () => {
       launcher.signal.removeEventListener('abort', retireAfterRevocation)
       clearTimeout(retiring)
@@ -165,5 +169,5 @@ export async function listenOwnedBrowserCommands(launcher: OwnedBrowserLauncher)
   server.on('error', () => {
     void close('owner_disposed').catch(error => console.error(error))
   })
-  return Object.freeze({ origin: `http://${host}`, close })
+  return Object.freeze({ origin: `http://${host}`, retiring: retirement.promise, close })
 }

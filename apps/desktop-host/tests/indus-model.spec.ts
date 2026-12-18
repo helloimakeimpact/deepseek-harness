@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import Loader, { type ModuleLoaderV2 } from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import LlmRuntime, { BlockAssembler, createUserMessage, createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { BlockAssembler, createAssistantMessage, createUserMessage, createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { IndusModelBroker } from '../../desktop/src/indus-model-broker.ts'
@@ -204,6 +204,45 @@ describe('Indus model Loader composition', () => {
     for await (const chunk of prepared.stream({ ...prepared.config, messages: ask() })) next.push(chunk)
     expect(next.finish.kind).toBe('aborted')
     expect(f.wire).toHaveLength(0)
+  })
+
+  it('preserves a full native history and a long tool result, then stops before an oversized paid request', async () => {
+    const f = await fixture()
+    f.useTools()
+    const system = 'Use the workspace tools.\n'.repeat(400)
+    const tools = [{ name: 'echo', description: 'Return text.', parameters: { type: 'object', properties: { text: { type: 'string' } } } }]
+    const messages = Array.from({ length: 14 }, () => [
+      ...ask(), createAssistantMessage({ source: { provider: source.provider, model: source.model }, content: [{ type: 'text', text: 'Earlier answer.' }] }),
+    ]).flat()
+    messages.push(...ask())
+    const first = await turn(f.ctx, { system, tools, messages })
+    expect(first.finish.kind).toBe('tool-calls')
+    const call = first.message.content.find(block => block.type === 'tool-call')!
+    // The natural split falls between the two UTF-16 units of the planet.
+    const text = 'a'.repeat(7999) + '🪐' + 'b'.repeat(7998) + '\n'
+    messages.push(first.message, createToolResultMessage({ callId: ToolCallId(call.id), content: [{ type: 'text', text }], isError: false }))
+    const second = await turn(f.ctx, { system, tools, messages })
+    expect(second.finish.kind).toBe('stop')
+    const followup = f.wire[1]!.body
+    const history = followup.messages
+    if (!Array.isArray(history)) throw new Error('Missing history')
+    expect(history).toHaveLength(32)
+    expect(history.slice(0, -2)).toEqual(f.wire[0]!.body.messages)
+    expect(history.at(-1)).toMatchObject({ role: 'tool', tool_call_id: call.id })
+    for (const [message, original] of [[history[0], system], [history.at(-1), text]] as const) {
+      const parts: { type: string; text: string }[] = message.content
+      expect(parts.length).toBeGreaterThan(1)
+      expect(parts.every(part => part.type === 'text' && part.text.isWellFormed() && part.text.length <= 8000)).toBe(true)
+      expect(parts.map(part => part.text).join('')).toBe(original)
+    }
+    const root = process.env.IO_TEST_MEMBER_ROOT
+    if (root) {
+      const { parseOpenAiChatRequest } = await import(/* @vite-ignore */ join(root, 'supabase/functions/_shared/io/openai-api.ts'))
+      expect(parseOpenAiChatRequest(followup).messages).toHaveLength(32)
+    }
+    const overflow = await turn(f.ctx, { system, tools, messages: [...messages, second.message, ...ask()] })
+    expect(overflow.finish.kind).toBe('error')
+    expect(f.wire).toHaveLength(2)
   })
 })
 
