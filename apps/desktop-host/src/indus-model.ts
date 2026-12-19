@@ -86,12 +86,11 @@ export class IndusModelAdapter extends LlmAdapter {
     })
     if (!response.ok || response.body === null) {
       await response.body?.cancel()
-      throw new LlmError(
-        response.status === 401 || response.status === 403
-          ? 'Connect I/O credits from the I/O Harness application menu, or sign in again. No model request was sent.'
-          : 'I/O model access is unavailable. Check your workspace and connection before retrying.',
-        response.status === 401 || response.status === 403 ? 'MISSING_CREDENTIAL' : 'SERVER',
-      )
+      if (response.status === 401)
+        throw new LlmError('Sign in to Indus Orbit again to load I/O models. No chat request was sent.', 'MISSING_CREDENTIAL')
+      if (response.status === 403)
+        throw new LlmError('I/O model access was denied. Open “Connect I/O credits” in the I/O Harness menu to check workspace access. If connected, ask the workspace admin to check capacity. No chat request was sent.', 'MISSING_CREDENTIAL')
+      throw new LlmError('I/O model access is unavailable. Check your workspace and connection before retrying.', 'SERVER')
     }
     if (this.connection.owner !== undefined
       && (response.headers.get('x-io-harness-user') !== this.connection.owner.userId
@@ -124,7 +123,9 @@ export class IndusModelAdapter extends LlmAdapter {
     combined.throwIfAborted()
     const models = parseCatalog(raw)
     if (models.length === 0)
-      throw new LlmError('No I/O models are available to this workspace. Check the workspace connection and model routes.', 'MISSING_CREDENTIAL')
+      throw new LlmError('No I/O models are available to this workspace. Ask the workspace admin to check which model routes are enabled. No chat request was sent.', 'MISSING_CREDENTIAL')
+    if (model === 'io/harness-primary' && !models.some(entry => entry.id === model))
+      throw new LlmError('The primary I/O model is unavailable. Ask the workspace admin to check the Telnyx route. No chat request was sent.', 'INVALID_CONFIG')
     if (model !== undefined && !models.some(entry => entry.id === model))
       throw new LlmError('The selected model is no longer available to this workspace. Choose a current I/O model.', 'INVALID_CONFIG')
     const profiles = resolveProfiles({

@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 The private Node-mode host launches the supported desktop profile through the application boot service. Electron owns its process, shutdown IPC and packaged runtime. The shipped entrypoints are declared in [package.json](package.json) and [tsdown.config.ts](tsdown.config.ts).
 
-The private I/O model adapter checks the current workspace catalogue before preparing each turn. An empty catalogue leaves the model selector empty, and a saved selection is refused when its route is absent. These checks run before sending a model completion.
+The private I/O model adapter checks the workspace catalogue before each turn. A 401 prompts sign-in. A 403 directs the user to check workspace credits and capacity. An empty catalogue leaves the model selector empty. If the primary model is missing, the adapter reports the unavailable Telnyx route and stops before sending a chat request. Other saved selections also require a current route.
 
 ## Owned browser session
 

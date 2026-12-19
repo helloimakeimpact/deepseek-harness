@@ -26,8 +26,8 @@ const frames = (tool: boolean) => [
 async function fixture(clear = (): Promise<void> => Promise.resolve()) {
   const root = await mkdtemp(join(tmpdir(), 'indus-model-composition-'))
   onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
-  let connected = true
-  let catalogueAvailable = true
+  let catalogueStatus = 200
+  let models = catalogue.data
   let tools = false
   let failPaid = false
   let stopHost = (): Promise<void> => Promise.resolve()
@@ -42,8 +42,11 @@ async function fixture(clear = (): Promise<void> => Promise.resolve()) {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.endsWith('/oauth/token')) return Promise.resolve(Response.json({ access_token: 'synthetic-main-access', refresh_token: 'synthetic-refresh-next', token_type: 'bearer', expires_in: 3600 }))
       if (url.endsWith('/oauth/userinfo')) return Promise.resolve(Response.json({ sub: '22222222-2222-4222-8222-222222222222', email: 'member@example.test', email_verified: true }))
-      if (!connected) return Promise.resolve(Response.json({ error: { message: 'I/O approval required' } }, { status: 403 }))
-      if (url.endsWith('/v1/models')) return Promise.resolve(Response.json(catalogueAvailable ? catalogue : { ...catalogue, data: [] }))
+      if (url.endsWith('/v1/models')) {
+        if (catalogueStatus !== 200)
+          return Promise.resolve(Response.json({ error: { message: 'Private gateway detail' } }, { status: catalogueStatus }))
+        return Promise.resolve(Response.json({ ...catalogue, data: models }))
+      }
       if (typeof init?.body !== 'string') throw new Error('Expected a serialized model request')
       wire.push({ url, headers: new Headers(init.headers), body: JSON.parse(init.body) as Record<string, unknown> })
       if (failPaid) return Promise.resolve(Response.json({ error: { message: 'Synthetic unknown provider outcome' } }, { status: 503 }))
@@ -87,8 +90,8 @@ async function fixture(clear = (): Promise<void> => Promise.resolve()) {
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()
   return {
     ctx, wire, auth, connection, config, lost, stopped: stopped.promise,
-    setCatalogueAvailable: (value: boolean) => { catalogueAvailable = value },
-    setConnected: (value: boolean) => { connected = value },
+    setModels: (value: typeof catalogue.data) => { models = value },
+    setCatalogueStatus: (value: number) => { catalogueStatus = value },
     useTools: () => { tools = true }, failPaid: () => { failPaid = true },
   }
 }
@@ -164,9 +167,27 @@ describe('Indus model Loader composition', () => {
     const f = await fixture()
     const adapter = new IndusModelAdapter(f.connection, new AbortController().signal)
     await expect(adapter.prepareCall('indus-orbit', 'io/removed-model')).rejects.toThrow('selected model is no longer available')
-    f.setCatalogueAvailable(false)
+    f.setModels([])
     expect(await f.ctx.llm.listModels('indus-orbit')).toEqual([])
-    await expect(adapter.prepareCall('indus-orbit', 'io/harness-primary')).rejects.toThrow('No I/O models are available')
+    await expect(adapter.prepareCall('indus-orbit', 'io/harness-primary')).rejects.toThrow('check which model routes are enabled')
+    expect(f.wire).toHaveLength(0)
+  })
+
+  it('reports a missing Telnyx primary without switching to an eligible alternative', async () => {
+    const f = await fixture()
+    f.setModels(catalogue.data.map(entry => ({ ...entry, id: 'other/model', name: 'Other model' })))
+    expect((await turn(f.ctx)).finish).toMatchObject({
+      kind: 'error', failure: { code: 'INVALID_CONFIG', message: expect.stringContaining('check the Telnyx route') },
+    })
+    expect(f.wire).toHaveLength(0)
+  })
+
+  it('asks for sign-in when the gateway rejects the native identity', async () => {
+    const f = await fixture()
+    f.setCatalogueStatus(401)
+    expect((await turn(f.ctx)).finish).toMatchObject({
+      kind: 'error', failure: { code: 'MISSING_CREDENTIAL', message: 'Sign in to Indus Orbit again to load I/O models. No chat request was sent.' },
+    })
     expect(f.wire).toHaveLength(0)
   })
 
@@ -193,10 +214,12 @@ describe('Indus model Loader composition', () => {
   it('refuses a revoked funding connection and does not send a paid request or fall back', async () => {
     const f = await fixture()
     const prepared = await f.ctx.llm.prepareCall({ provider: 'indus-orbit', model: 'io/harness-primary', maxTokens: 64 })
-    f.setConnected(false)
+    f.setCatalogueStatus(403)
     expect(await f.ctx.llm.listModels('indus-orbit')).toEqual([])
     const result = await turn(f.ctx)
-    expect(result.finish.kind).toBe('error')
+    expect(result.finish).toMatchObject({
+      kind: 'error', failure: { code: 'MISSING_CREDENTIAL', message: expect.stringMatching(/Connect I\/O credits.*check capacity/) },
+    })
     expect(f.wire).toHaveLength(0)
     await f.auth.signOut()
     expect(f.ctx.get('llm')).toBeUndefined()
