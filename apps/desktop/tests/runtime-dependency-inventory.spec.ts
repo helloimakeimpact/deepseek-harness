@@ -32,6 +32,7 @@ it.each([
   ['zod', '4.4.3'], ['zod', '4.6.6-beta.1'], ['undici', '8.11.2'],
   ['undici', '6.29.0'], ['undici', '7.30.1'], ['undici', '8.12.4-beta.1'],
   ['@modelcontextprotocol/client', '2.2.0'], ['@hono/node-server', '1.19.17'],
+  ['@modelcontextprotocol/server', '2.2.0'], ['tar', '7.5.22'], ['tar', '8.0.1'], ['tar', '8.0.2-beta.1'],
   ['fflate', 'invalid'],
 ])('refuses a reviewed affected installed dependency: %s@%s', (name, version) => {
   expect(() => { assertReviewedRuntimeDependency(name, version) }).toThrow('requires reviewed')

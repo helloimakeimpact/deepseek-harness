@@ -30,12 +30,12 @@ it('ships the same reviewed dependency floors used by the source workspace', () 
 it('refuses stale vulnerable versions in an independently resolved runtime lock', () => {
   const { project } = fixture()
   const plan = { patches: [], workspaceOnly: [] }
-  for (const spec of ['zod@4.4.3', 'zod@4.6.6-beta.1', 'undici@8.11.2', '@modelcontextprotocol/sdk@1.31.0', '@hono/node-server@1.19.17']) {
+  for (const spec of ['@modelcontextprotocol/server@2.2.0', 'tar@7.5.22', 'tar@8.0.1', 'zod@4.4.3', 'zod@4.6.6-beta.1', 'undici@8.11.2', '@modelcontextprotocol/sdk@1.31.0', '@hono/node-server@1.19.17']) {
     writeFileSync(join(project, 'pnpm-lock.yaml'), yaml.dump({ packages: { [spec]: {} } }))
     expect(() => { verifyRuntimePatches(project, plan) }).toThrow('requires reviewed')
   }
   writeFileSync(join(project, 'pnpm-lock.yaml'), yaml.dump({ packages: {
-    'zod@4.6.6': {}, 'undici@8.12.4': {}, '@modelcontextprotocol/sdk@1.32.0': {}, '@hono/node-server@2.1.3': {},
+    'tar@8.0.2': {}, '@modelcontextprotocol/server@2.3.0': {}, 'zod@4.6.6': {}, 'undici@8.12.4': {}, '@modelcontextprotocol/sdk@1.32.0': {}, '@hono/node-server@2.1.3': {},
   } }))
   expect(() => { verifyRuntimePatches(project, plan) }).not.toThrow()
 })

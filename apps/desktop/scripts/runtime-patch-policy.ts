@@ -28,6 +28,8 @@ export const DESKTOP_RUNTIME_SECURITY_OVERRIDES: Readonly<Record<string, string>
   'hono@>=4.12.4 <4.13.11': '4.13.11',
   '@modelcontextprotocol/sdk@>=1 <1.32.0': '1.32.0',
   '@modelcontextprotocol/client@>=2 <2.3.0': '2.3.0',
+  '@modelcontextprotocol/server@>=2 <2.3.0': '2.3.0',
+  'tar@>=7 <8.0.2': '8.0.2',
   'ip-address@>=10 <10.7.4': '10.7.4',
   'zod@>=4 <4.6.6': '4.6.6',
   'body-parser@>=2 <2.4.0': '2.4.0',

@@ -48,7 +48,7 @@ export function tarball(entries: readonly ArchiveEntry[]): Buffer {
     })
     header.encode()
     if (header.block === undefined) throw new Error(`tar header for ${entry.path} was not encoded`)
-    blocks.push(header.block, content, Buffer.alloc((512 - (content.length % 512)) % 512))
+    blocks.push(Buffer.from(header.block), content, Buffer.alloc((512 - (content.length % 512)) % 512))
   }
   blocks.push(Buffer.alloc(1024))
   return gzipSync(Buffer.concat(blocks))
